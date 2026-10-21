@@ -6,7 +6,7 @@ import sqlite3
 import os
 import json
 from datetime import datetime
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 
 DB_FILE = os.getenv("DB_PATH", "trading.db")
 
