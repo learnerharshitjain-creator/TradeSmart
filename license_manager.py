@@ -6,7 +6,10 @@ Machine-locked cryptographic license generation and verification system.
 import os
 import sys
 import json
-import winreg
+try:
+    import winreg
+except ImportError:
+    winreg = None
 import hashlib
 import hmac
 from datetime import datetime, date, timedelta
@@ -16,12 +19,15 @@ LICENSE_SECRET = "TradeSmart_F&O_DRM_Master_Salt_2026_SecureKey"
 LICENSE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tradesmart_license.dat")
 
 def get_machine_id() -> str:
-    """Returns a unique, stable hardware fingerprint for this Windows machine."""
+    """Returns a unique, stable hardware fingerprint for this machine."""
     guid = ""
-    try:
-        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as k:
-            guid, _ = winreg.QueryValueEx(k, "MachineGuid")
-    except Exception:
+    if winreg is not None:
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography") as k:
+                guid, _ = winreg.QueryValueEx(k, "MachineGuid")
+        except Exception:
+            pass
+    if not guid:
         import uuid
         guid = str(uuid.getnode())
 
