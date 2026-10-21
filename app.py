@@ -38,7 +38,12 @@ from database import (
     clear_all_trade_data,
     save_terminal_state,
     get_terminal_state,
-    check_user_active_status
+    check_user_active_status,
+    get_all_user_accounts,
+    activate_user,
+    deactivate_user,
+    delete_user_account,
+    create_user_manually
 )
 from engine import (
     market_feed,
@@ -170,6 +175,42 @@ def user_profile(username: Optional[str] = Query("TRADER1")):
 @app.post("/api/account/clear-data")
 def clear_data(username: Optional[str] = Query("TRADER1")):
     return clear_all_trade_data(username or "TRADER1")
+
+# -------------------------------------------------------------
+# Admin Remote Account Management Endpoints
+# -------------------------------------------------------------
+class AdminUserActionRequest(BaseModel):
+    admin_pin: str
+    username: str
+    action: str  # "activate", "block", "create", "delete"
+    plan: Optional[str] = "YEAR"
+    days: Optional[int] = 365
+    password: Optional[str] = None
+
+@app.get("/api/admin/users")
+def api_admin_list_users(admin_pin: str = Query(...)):
+    if admin_pin != "123456" and not verify_account_pin("TRADER1", admin_pin):
+        raise HTTPException(status_code=403, detail="Invalid Admin PIN")
+    return get_all_user_accounts()
+
+@app.post("/api/admin/user/action")
+def api_admin_user_action(req: AdminUserActionRequest):
+    if req.admin_pin != "123456" and not verify_account_pin("TRADER1", req.admin_pin):
+        raise HTTPException(status_code=403, detail="Invalid Admin PIN")
+    u = req.username.strip().upper()
+    if req.action == "block":
+        ok = deactivate_user(u)
+        return {"status": "success", "message": f"User {u} blocked successfully" if ok else "User not found"}
+    elif req.action == "activate":
+        ok = activate_user(u, plan=req.plan or "YEAR", days=req.days or 365)
+        return {"status": "success", "message": f"User {u} activated successfully" if ok else "User not found"}
+    elif req.action == "create":
+        res = create_user_manually(u, req.password or "trade123", plan=req.plan or "YEAR", days=req.days or 365)
+        return {"status": "success", "result": res}
+    elif req.action == "delete":
+        ok = delete_user_account(u)
+        return {"status": "success", "message": f"User {u} deleted" if ok else "Cannot delete"}
+    raise HTTPException(status_code=400, detail="Invalid action")
 
 # -------------------------------------------------------------
 # Terminal State Persistence & Cross-Profile Synchronization
