@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { MarketQuote } from '../types/trading';
-import { Volume2, VolumeX, Lock, Activity, BarChart3, Clock, FastForward, User, KeyRound, Trash2, LogOut, ChevronDown } from 'lucide-react';
+import { MarketQuote, LicenseInfo } from '../types/trading';
+import { Volume2, VolumeX, Lock, Activity, BarChart3, Clock, FastForward, User, KeyRound, Trash2, LogOut, ChevronDown, ShieldCheck, Sparkles } from 'lucide-react';
 
 interface HeaderProps {
   niftyQuote?: MarketQuote;
@@ -24,6 +24,8 @@ interface HeaderProps {
   username?: string;
   onOpenChangeCredentials?: () => void;
   onClearAllData?: () => void;
+  license?: LicenseInfo | null;
+  onOpenLicense?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -48,6 +50,8 @@ export const Header: React.FC<HeaderProps> = ({
   username = 'TRADER1',
   onOpenChangeCredentials,
   onClearAllData,
+  license,
+  onOpenLicense,
 }) => {
   const [isProfileOpen, setIsProfileOpen] = useState<boolean>(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
@@ -213,6 +217,24 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           </button>
 
+          {/* License Status Badge */}
+          <button
+            onClick={onOpenLicense}
+            title={license?.is_active ? `TradeSmart Pro Active (${license?.days_left}d remaining)` : 'Activate TradeSmart Pro'}
+            className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded transition-colors cursor-pointer border ${
+              license?.is_active
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                : 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100 animate-pulse'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span className="text-[11px] font-bold">
+              {license?.is_active
+                ? (license.plan === 'TRIAL' ? `Trial: ${license.days_left}d` : 'Pro Active')
+                : 'Activate Pro'}
+            </span>
+          </button>
+
           {/* Sound Toggle */}
           <button
             onClick={toggleSound}
@@ -271,14 +293,12 @@ export const Header: React.FC<HeaderProps> = ({
                 <button
                   onClick={() => {
                     setIsProfileOpen(false);
-                    if (window.confirm('Are you sure you want to clear all dummy trades, open positions, orders, and reset capital?')) {
-                      onClearAllData?.();
-                    }
+                    onOpenLicense?.();
                   }}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[#ea580c] hover:bg-orange-50 transition-colors text-left cursor-pointer"
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[#334155] hover:bg-[#f8fafc] transition-colors text-left cursor-pointer"
                 >
-                  <Trash2 className="w-4 h-4 text-[#ea580c]" />
-                  <span>Clear All Trade Data</span>
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <span>License & Activation</span>
                 </button>
 
                 <div className="border-t border-[#f1f5f9] my-1" />

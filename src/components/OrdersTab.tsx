@@ -1,20 +1,45 @@
 import React, { useState } from 'react';
 import { OrderItem } from '../types/trading';
-import { CheckCircle2, XCircle, Clock, Ban, Filter, AlertCircle } from 'lucide-react';
+import { CheckCircle2, XCircle, Clock, Ban, Filter, AlertCircle, Edit3, X, ShieldAlert, Target } from 'lucide-react';
 
 interface OrdersTabProps {
   orders: OrderItem[];
   onCancelOrder?: (orderId: string) => void;
+  onModifyOrder?: (orderId: string, newPrice: number, newQuantity: number) => void;
 }
 
-export const OrdersTab: React.FC<OrdersTabProps> = ({ orders, onCancelOrder }) => {
+export const OrdersTab: React.FC<OrdersTabProps> = ({ orders, onCancelOrder, onModifyOrder }) => {
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
+  
+  // Modify Modal state
+  const [editingOrder, setEditingOrder] = useState<OrderItem | null>(null);
+  const [modifyPrice, setModifyPrice] = useState<string>('');
+  const [modifyQty, setModifyQty] = useState<string>('');
 
   const filteredOrders = filterStatus === 'ALL'
     ? orders
     : orders.filter((o) => o.status === filterStatus);
 
   const openOrdersCount = orders.filter((o) => o.status === 'OPEN').length;
+
+  const handleOpenModify = (order: OrderItem) => {
+    setEditingOrder(order);
+    setModifyPrice(order.price.toString());
+    setModifyQty(order.quantity.toString());
+  };
+
+  const handleSaveModify = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingOrder || !onModifyOrder) return;
+    const p = parseFloat(modifyPrice);
+    const q = parseInt(modifyQty, 10);
+    if (!p || p <= 0 || !q || q <= 0) {
+      alert('Please enter valid positive price and quantity.');
+      return;
+    }
+    onModifyOrder(editingOrder.id, p, q);
+    setEditingOrder(null);
+  };
 
   return (
     <div className="flex flex-col h-full bg-white select-none">
@@ -53,7 +78,7 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({ orders, onCancelOrder }) =
             <Clock className="w-10 h-10 text-[#d0d0d0] mb-2 stroke-1" />
             <p className="text-sm font-semibold text-[#555]">No orders found</p>
             <p className="text-xs text-[#999] mt-1">
-              Limit pending orders, executions, and risk-rejected orders will appear here.
+              Stop loss, target limits, pending executions, and risk-rejected orders will appear here.
             </p>
           </div>
         ) : (
@@ -85,13 +110,27 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({ orders, onCancelOrder }) =
                     </td>
 
                     <td className="py-3 px-3">
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                          isBuy ? 'bg-[#e8f1fb] text-[#387ed1]' : 'bg-[#fdeee9] text-[#ff5722]'
-                        }`}
-                      >
-                        {order.transactionType}
-                      </span>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                            isBuy ? 'bg-[#e8f1fb] text-[#387ed1]' : 'bg-[#fdeee9] text-[#ff5722]'
+                          }`}
+                        >
+                          {order.transactionType}
+                        </span>
+                        {order.isStopLoss && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-100 text-rose-700 border border-rose-300">
+                            <ShieldAlert className="w-2.5 h-2.5" />
+                            SL
+                          </span>
+                        )}
+                        {order.isTarget && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-300">
+                            <Target className="w-2.5 h-2.5" />
+                            TGT
+                          </span>
+                        )}
+                      </div>
                     </td>
 
                     <td className="py-3 px-3">
@@ -109,8 +148,8 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({ orders, onCancelOrder }) =
                       {order.quantity}
                     </td>
 
-                    <td className="py-3 px-3 text-right tabular-nums text-[#444]">
-                      {order.price.toFixed(2)}
+                    <td className="py-3 px-3 text-right tabular-nums text-[#444] font-bold">
+                      ₹{order.price.toFixed(2)}
                     </td>
 
                     <td className="py-3 px-3">
@@ -146,12 +185,23 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({ orders, onCancelOrder }) =
 
                     <td className="py-3 px-3 text-right">
                       {order.status === 'OPEN' && (
-                        <button
-                          onClick={() => onCancelOrder?.(order.id)}
-                          className="px-2.5 py-1 text-[11px] font-bold text-red-600 hover:text-white bg-red-50 hover:bg-red-600 border border-red-200 rounded transition-all cursor-pointer"
-                        >
-                          Cancel
-                        </button>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            onClick={() => handleOpenModify(order)}
+                            title="Modify Pending Order"
+                            className="px-2.5 py-1 text-[11px] font-bold text-sky-700 hover:text-white bg-sky-50 hover:bg-sky-600 border border-sky-300 rounded transition-all cursor-pointer flex items-center gap-1"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            Modify
+                          </button>
+                          <button
+                            onClick={() => onCancelOrder?.(order.id)}
+                            title="Cancel Order"
+                            className="px-2.5 py-1 text-[11px] font-bold text-red-600 hover:text-white bg-red-50 hover:bg-red-600 border border-red-200 rounded transition-all cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -161,6 +211,94 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({ orders, onCancelOrder }) =
           </table>
         )}
       </div>
+
+      {/* Modify Order Modal */}
+      {editingOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 select-none">
+          <div className="bg-white rounded-xl shadow-2xl border border-slate-300 w-full max-w-sm p-5 space-y-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between border-b pb-3">
+              <div>
+                <h3 className="font-bold text-sm text-[#0f172a] flex items-center gap-1.5">
+                  <Edit3 className="w-4 h-4 text-[#0284c7]" />
+                  Modify Pending Order
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {editingOrder.isStopLoss ? 'Stop Loss Trigger Order' : editingOrder.isTarget ? 'Target Limit Order' : 'Limit Pending Order'}
+                </p>
+              </div>
+              <button
+                onClick={() => setEditingOrder(null)}
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs space-y-1">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Instrument:</span>
+                <span className="font-bold text-slate-800">{editingOrder.symbol}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Action:</span>
+                <span className={`font-bold ${editingOrder.transactionType === 'BUY' ? 'text-sky-600' : 'text-orange-600'}`}>
+                  {editingOrder.transactionType} ({editingOrder.product})
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Strategy Setup:</span>
+                <span className="font-medium text-slate-700">{editingOrder.strategyTag}</span>
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveModify} className="space-y-3.5 text-xs">
+              <div>
+                <label className="text-slate-700 font-semibold block mb-1">
+                  Order Trigger / Limit Price (₹) *
+                </label>
+                <input
+                  type="number"
+                  step="0.05"
+                  value={modifyPrice}
+                  onChange={(e) => setModifyPrice(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold tabular-nums text-slate-900 focus:border-[#0284c7] focus:ring-1 focus:ring-[#0284c7] outline-none"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="text-slate-700 font-semibold block mb-1">
+                  Quantity *
+                </label>
+                <input
+                  type="number"
+                  step="1"
+                  value={modifyQty}
+                  onChange={(e) => setModifyQty(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-bold tabular-nums text-slate-900 focus:border-[#0284c7] focus:ring-1 focus:ring-[#0284c7] outline-none"
+                  required
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setEditingOrder(null)}
+                  className="px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-bold text-white bg-[#0284c7] hover:bg-[#0369a1] rounded-lg shadow-sm transition-colors cursor-pointer"
+                >
+                  Confirm & Modify Order
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

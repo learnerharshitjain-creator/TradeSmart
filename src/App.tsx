@@ -9,14 +9,15 @@ import {
   SetupItem,
   TransactionType,
   OrderType,
-  ProductType
+  ProductType,
+  LicenseInfo
 } from './types/trading';
 import {
   generateMarketDepth,
   INITIAL_WATCHLIST_INSTRUMENTS,
   ALL_MASTER_INSTRUMENTS
 } from './utils/blackScholes';
-import { FNO_STOCKS_MAP, INDICES_META, getContractKey } from './utils/fnoStocks';
+import { FNO_STOCKS_MAP, INDICES_META, getContractKey, isTodayIST } from './utils/fnoStocks';
 import { soundManager } from './utils/audio';
 import { liveConnect, liveQuotes, liveSubscribe, connectBroker, disconnectBroker } from './utils/liveApi';
 import { Header } from './components/Header';
@@ -31,6 +32,7 @@ import { AnalyticsTab } from './components/AnalyticsTab';
 import { SmartAPIModal } from './components/SmartAPIModal';
 import { LoginModal } from './components/LoginModal';
 import { ChangeCredentialsModal } from './components/ChangeCredentialsModal';
+import { LicenseModal } from './components/LicenseModal';
 
 const DEFAULT_CAPITAL = 10000000; // ₹1,00,00,000 (1 Crore INR)
 
@@ -48,6 +50,66 @@ export default function App() {
     return localStorage.getItem('tradesmart_authenticated') === '1';
   });
   const [isChangeCredsOpen, setIsChangeCredsOpen] = useState<boolean>(false);
+
+  // -------------------------------------------------------------
+  // 1b. Desktop License & DRM State
+  // -------------------------------------------------------------
+  const [license, setLicense] = useState<LicenseInfo | null>(null);
+  const [isLicenseModalOpen, setIsLicenseModalOpen] = useState<boolean>(false);
+
+  const fetchLicenseStatus = async () => {
+    try {
+      const res = await fetch('/api/license/status');
+      if (res.ok) {
+        const data: LicenseInfo = await res.json();
+        setLicense(data);
+        if (!data.is_active) {
+          setIsLicenseModalOpen(true);
+        }
+      }
+    } catch (e) {
+      console.error('License check error:', e);
+    }
+  };
+
+  useEffect(() => {
+    fetchLicenseStatus();
+  }, []);
+
+  const handleActivateLicense = async (key: string) => {
+    try {
+      const res = await fetch('/api/license/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setLicense(data.license);
+        return { success: true, message: data.message };
+      }
+      return { success: false, message: data.detail || 'Activation failed.' };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Network error.' };
+    }
+  };
+
+  const handleStartTrial = async () => {
+    try {
+      const res = await fetch('/api/license/start-trial', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setLicense(data.license);
+        return { success: true, message: data.message };
+      }
+      return { success: false, message: data.detail || 'Could not start trial.' };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Network error.' };
+    }
+  };
 
   // -------------------------------------------------------------
   // 2. Sound & SmartAPI State
@@ -194,7 +256,17 @@ export default function App() {
   const [positions, setPositions] = useState<PositionItem[]>(() => {
     const saved = localStorage.getItem('tradesmart_positions_v3');
     if (saved) {
-      try { return JSON.parse(saved); } catch {}
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          // EOD Rollover: Closed positions from previous days are settled into Funds/Ledger
+          return parsed.filter((p: PositionItem) => {
+            const isOpen = p.quantity !== 0 && p.status !== 'CLOSED';
+            if (isOpen) return true;
+            return isTodayIST(p.closedAt || p.updatedAt);
+          });
+        }
+      } catch {}
     }
     return [];
   });
@@ -260,6 +332,117 @@ export default function App() {
 
   const ledgerRef = useRef<LedgerItem[]>(ledger);
   ledgerRef.current = ledger;
+
+  const watchlistInstrumentsRef = useRef<any[]>(watchlistInstruments);
+  watchlistInstrumentsRef.current = watchlistInstruments;
+
+  // -------------------------------------------------------------
+  // Terminal Backend/SQLite State Synchronization
+  // -------------------------------------------------------------
+  const isSyncInitialLoadedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    let isMounted = true;
+    const syncWithBackend = async () => {
+      try {
+        const res = await fetch(`/api/terminal/state?username=${encodeURIComponent(username)}`);
+        if (!res.ok) return;
+        const remote = await res.json();
+        if (!isMounted) return;
+
+        const localPositions = positionsRef.current;
+        const localWatchlist = watchlistInstrumentsRef.current;
+        const hasLocalData =
+          (localPositions && localPositions.length > 0) ||
+          (localWatchlist && localWatchlist.length > 0);
+
+        if (!hasLocalData && remote && Object.keys(remote).length > 0) {
+          // Restore from remote if local is empty (e.g. desktop window / new browser profile)
+          if (remote.positions && Array.isArray(remote.positions) && remote.positions.length > 0) {
+            // EOD Rollover: Prune closed positions from previous days so positions tab starts fresh
+            const cleanPositions = remote.positions.filter((p: any) => {
+              const isOpen = p.quantity !== 0 && p.status !== 'CLOSED';
+              if (isOpen) return true;
+              return isTodayIST(p.closedAt || p.updatedAt);
+            });
+            setPositions(cleanPositions);
+            localStorage.setItem('tradesmart_positions_v3', JSON.stringify(cleanPositions));
+          }
+          if (remote.watchlist && Array.isArray(remote.watchlist) && remote.watchlist.length > 0) {
+            setWatchlistInstruments(remote.watchlist);
+            localStorage.setItem('tradesmart_user_watchlist', JSON.stringify(remote.watchlist));
+            const syms: string[] = [];
+            remote.watchlist.forEach((w: any) => {
+              if (w.symbol) syms.push(w.symbol);
+              if (w.rawSymbol && w.rawSymbol !== w.symbol) syms.push(w.rawSymbol);
+            });
+            if (syms.length > 0) liveSubscribe(syms, username);
+          }
+          if (remote.funds && typeof remote.funds === 'object' && Object.keys(remote.funds).length > 0) {
+            setFunds(remote.funds);
+            localStorage.setItem('tradesmart_funds_v3', JSON.stringify(remote.funds));
+          }
+          if (remote.orders && Array.isArray(remote.orders) && remote.orders.length > 0) {
+            setOrders(remote.orders);
+            localStorage.setItem('tradesmart_orders_v3', JSON.stringify(remote.orders));
+          }
+          if (remote.ledger && Array.isArray(remote.ledger) && remote.ledger.length > 0) {
+            setLedger(remote.ledger);
+            localStorage.setItem('tradesmart_ledger_v3', JSON.stringify(remote.ledger));
+          }
+          if (remote.setups && Array.isArray(remote.setups) && remote.setups.length > 0) {
+            setSetups(remote.setups);
+            localStorage.setItem('tradesmart_setups', JSON.stringify(remote.setups));
+          }
+        } else if (hasLocalData) {
+          // Push current state to server so server is always synchronized
+          await fetch('/api/terminal/state', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              positions: positionsRef.current,
+              watchlist: watchlistInstrumentsRef.current,
+              funds: fundsRef.current,
+              orders: ordersRef.current,
+              ledger: ledgerRef.current,
+              setups: setupsRef.current,
+              username,
+            }),
+          });
+        }
+      } catch (e) {
+        console.error('State sync error:', e);
+      } finally {
+        if (isMounted) isSyncInitialLoadedRef.current = true;
+      }
+    };
+
+    syncWithBackend();
+    return () => {
+      isMounted = false;
+    };
+  }, [username]);
+
+  // Debounced auto-save to server on state modifications
+  useEffect(() => {
+    if (!isSyncInitialLoadedRef.current) return;
+    const timer = setTimeout(() => {
+      fetch('/api/terminal/state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          positions,
+          watchlist: watchlistInstruments,
+          funds,
+          orders,
+          ledger,
+          setups,
+          username,
+        }),
+      }).catch(() => {});
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [positions, watchlistInstruments, funds, orders, ledger, setups, username]);
 
   // Fast lookup map of live quotes with whitespace normalization
   // Fast lookup map of live quotes with whitespace and contract-key normalization
@@ -776,7 +959,7 @@ export default function App() {
   };
 
   // -------------------------------------------------------------
-  // Pending Limit Order Matching Engine (Runs on every price tick)
+  // Pending Limit Order & Stop Loss / Target Matching Engine (Runs on every price tick)
   // -------------------------------------------------------------
   const checkAndTriggerPendingOrders = (currentQuotes: MarketQuote[]) => {
     const currentOrders = ordersRef.current;
@@ -795,14 +978,74 @@ export default function App() {
       if (!q || !q.ltp) return;
 
       let shouldTrigger = false;
-      if (ord.transactionType === 'BUY' && q.ltp <= ord.price) {
-        shouldTrigger = true;
-      } else if (ord.transactionType === 'SELL' && q.ltp >= ord.price) {
-        shouldTrigger = true;
+      if (ord.isStopLoss) {
+        // Stop Loss: If SELL order (protecting Long position), trigger when price falls <= SL
+        if (ord.transactionType === 'SELL' && q.ltp <= ord.price) {
+          shouldTrigger = true;
+        }
+        // Stop Loss: If BUY order (protecting Short position), trigger when price rises >= SL
+        else if (ord.transactionType === 'BUY' && q.ltp >= ord.price) {
+          shouldTrigger = true;
+        }
+      } else if (ord.isTarget) {
+        // Target: If SELL order (closing Long position), trigger when price rises >= Target
+        if (ord.transactionType === 'SELL' && q.ltp >= ord.price) {
+          shouldTrigger = true;
+        }
+        // Target: If BUY order (closing Short position), trigger when price falls <= Target
+        else if (ord.transactionType === 'BUY' && q.ltp <= ord.price) {
+          shouldTrigger = true;
+        }
+      } else {
+        // Standard Limit order
+        if (ord.transactionType === 'BUY' && q.ltp <= ord.price) {
+          shouldTrigger = true;
+        } else if (ord.transactionType === 'SELL' && q.ltp >= ord.price) {
+          shouldTrigger = true;
+        }
       }
 
       if (shouldTrigger) {
         executeOrderTrade(ord, ord.price, true);
+
+        // OCO (One-Cancels-the-Other): If an SL or Target order executed, cancel its counterpart!
+        if (ord.parentPositionId) {
+          const parentId = ord.parentPositionId;
+          const wasSl = ord.isStopLoss;
+          setOrders((prev) => {
+            const next = prev.map((o) => {
+              if (o.parentPositionId === parentId && o.id !== ord.id && o.status === 'OPEN') {
+                return {
+                  ...o,
+                  status: 'CANCELLED' as const,
+                  statusMessage: `Cancelled by OCO (${wasSl ? 'Stop Loss' : 'Target'} triggered)`,
+                  completedAt: new Date().toISOString(),
+                };
+              }
+              return o;
+            });
+            ordersRef.current = next;
+            return next;
+          });
+
+          // Clear SL/Tgt fields on the position
+          setPositions((prev) => {
+            const next = prev.map((p) => {
+              if (p.id === parentId) {
+                return {
+                  ...p,
+                  slPrice: undefined,
+                  targetPrice: undefined,
+                  slOrderId: undefined,
+                  targetOrderId: undefined,
+                };
+              }
+              return p;
+            });
+            positionsRef.current = next;
+            return next;
+          });
+        }
       }
     });
   };
@@ -939,6 +1182,13 @@ export default function App() {
     stopLoss?: number;
     strategyTag: string;
   }) => {
+    // License Enforcement: Trading is blocked if license is inactive / expired
+    if (license && !license.is_active) {
+      setIsLicenseModalOpen(true);
+      soundManager.playOrderReject();
+      return;
+    }
+
     const nowIso = new Date().toISOString();
     const orderId = `ORD-${Date.now()}`;
     const strippedSymbol = newOrderReq.symbol.replace(/\s+/g, '');
@@ -1058,6 +1308,8 @@ export default function App() {
 
   const handleCancelOrder = (orderId: string) => {
     const nowIso = new Date().toISOString();
+    const cancelledOrder = ordersRef.current.find((o) => o.id === orderId);
+
     setOrders((prev) => {
       const next = prev.map((o) =>
         o.id === orderId && o.status === 'OPEN'
@@ -1072,18 +1324,208 @@ export default function App() {
       ordersRef.current = next;
       return next;
     });
+
+    // If it was SL or Target order for a position, clear it from position
+    if (cancelledOrder && cancelledOrder.parentPositionId) {
+      setPositions((prev) => {
+        const next = prev.map((p) => {
+          if (p.id === cancelledOrder.parentPositionId) {
+            return {
+              ...p,
+              slPrice: cancelledOrder.isStopLoss ? undefined : p.slPrice,
+              slOrderId: cancelledOrder.isStopLoss ? undefined : p.slOrderId,
+              targetPrice: cancelledOrder.isTarget ? undefined : p.targetPrice,
+              targetOrderId: cancelledOrder.isTarget ? undefined : p.targetOrderId,
+            };
+          }
+          return p;
+        });
+        positionsRef.current = next;
+        return next;
+      });
+    }
+
     soundManager.play('order_cancelled');
   };
 
+  const handleModifyOrder = (orderId: string, newPrice: number, newQuantity: number) => {
+    let parentPosId: string | undefined;
+    let isSl = false;
+    let isTgt = false;
+
+    setOrders((prev) => {
+      const next = prev.map((o) => {
+        if (o.id === orderId && o.status === 'OPEN') {
+          parentPosId = o.parentPositionId;
+          isSl = !!o.isStopLoss;
+          isTgt = !!o.isTarget;
+          return {
+            ...o,
+            price: newPrice,
+            quantity: newQuantity,
+            statusMessage: `Modified @ ₹${newPrice.toFixed(2)} (Qty: ${newQuantity})`,
+          };
+        }
+        return o;
+      });
+      ordersRef.current = next;
+      return next;
+    });
+
+    if (parentPosId) {
+      setPositions((prev) => {
+        const next = prev.map((p) => {
+          if (p.id === parentPosId) {
+            return {
+              ...p,
+              slPrice: isSl ? newPrice : p.slPrice,
+              targetPrice: isTgt ? newPrice : p.targetPrice,
+            };
+          }
+          return p;
+        });
+        positionsRef.current = next;
+        return next;
+      });
+    }
+
+    try {
+      soundManager.play('order_placed');
+    } catch {}
+  };
+
+  const handleSetSlTarget = (
+    position: PositionItem,
+    slPrice: number | null,
+    targetPrice: number | null
+  ) => {
+    const nowIso = new Date().toISOString();
+    const posId = position.id;
+    const isLong = position.quantity > 0;
+    const exitSide: TransactionType = isLong ? 'SELL' : 'BUY';
+    const qty = Math.abs(position.quantity);
+
+    let newSlOrderId: string | undefined = position.slOrderId;
+    let newTargetOrderId: string | undefined = position.targetOrderId;
+
+    setOrders((prev) => {
+      let updated = [...prev];
+
+      // Handle Stop Loss
+      if (slPrice !== null && slPrice > 0) {
+        if (position.slOrderId) {
+          updated = updated.map((o) =>
+            o.id === position.slOrderId && o.status === 'OPEN'
+              ? { ...o, status: 'CANCELLED' as const, statusMessage: 'Replaced by modified SL', completedAt: nowIso }
+              : o
+          );
+        }
+        const slId = `SL_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+        newSlOrderId = slId;
+        const slOrder: OrderItem = {
+          id: slId,
+          symbol: position.symbol,
+          exchange: position.exchange,
+          transactionType: exitSide,
+          orderType: 'LIMIT',
+          product: position.product,
+          quantity: qty,
+          price: slPrice,
+          status: 'OPEN',
+          statusMessage: `Stop Loss pending @ ₹${slPrice.toFixed(2)}`,
+          placedAt: nowIso,
+          strategyTag: position.strategyTag || 'StopLoss',
+          parentPositionId: posId,
+          isStopLoss: true,
+        };
+        updated = [slOrder, ...updated];
+      } else if (slPrice === null && position.slOrderId) {
+        updated = updated.map((o) =>
+          o.id === position.slOrderId && o.status === 'OPEN'
+            ? { ...o, status: 'CANCELLED' as const, statusMessage: 'SL Cancelled by User', completedAt: nowIso }
+            : o
+        );
+        newSlOrderId = undefined;
+      }
+
+      // Handle Target
+      if (targetPrice !== null && targetPrice > 0) {
+        if (position.targetOrderId) {
+          updated = updated.map((o) =>
+            o.id === position.targetOrderId && o.status === 'OPEN'
+              ? { ...o, status: 'CANCELLED' as const, statusMessage: 'Replaced by modified Target', completedAt: nowIso }
+              : o
+          );
+        }
+        const tgtId = `TGT_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+        newTargetOrderId = tgtId;
+        const tgtOrder: OrderItem = {
+          id: tgtId,
+          symbol: position.symbol,
+          exchange: position.exchange,
+          transactionType: exitSide,
+          orderType: 'LIMIT',
+          product: position.product,
+          quantity: qty,
+          price: targetPrice,
+          status: 'OPEN',
+          statusMessage: `Target limit pending @ ₹${targetPrice.toFixed(2)}`,
+          placedAt: nowIso,
+          strategyTag: position.strategyTag || 'Target',
+          parentPositionId: posId,
+          isTarget: true,
+        };
+        updated = [tgtOrder, ...updated];
+      } else if (targetPrice === null && position.targetOrderId) {
+        updated = updated.map((o) =>
+          o.id === position.targetOrderId && o.status === 'OPEN'
+            ? { ...o, status: 'CANCELLED' as const, statusMessage: 'Target Cancelled by User', completedAt: nowIso }
+            : o
+        );
+        newTargetOrderId = undefined;
+      }
+
+      ordersRef.current = updated;
+      return updated;
+    });
+
+    setPositions((prev) => {
+      const updated = prev.map((p) => {
+        if (p.id === posId) {
+          return {
+            ...p,
+            slPrice: slPrice !== null && slPrice > 0 ? slPrice : undefined,
+            targetPrice: targetPrice !== null && targetPrice > 0 ? targetPrice : undefined,
+            slOrderId: slPrice !== null && slPrice > 0 ? newSlOrderId : undefined,
+            targetOrderId: targetPrice !== null && targetPrice > 0 ? newTargetOrderId : undefined,
+          };
+        }
+        return p;
+      });
+      positionsRef.current = updated;
+      return updated;
+    });
+
+    try {
+      soundManager.play('order_placed');
+    } catch {}
+  };
+
   // -------------------------------------------------------------
-  // 14. Setup Handlers
+  // 14. Setup Handlers (Capital allocation, No Deletion)
   // -------------------------------------------------------------
-  const handleCreateSetup = (newSetup: { name: string; description: string; color: string }) => {
+  const handleCreateSetup = (newSetup: {
+    name: string;
+    description: string;
+    color: string;
+    definedCapital?: number;
+  }) => {
     const s: SetupItem = {
       id: `setup-${Date.now()}`,
       name: newSetup.name,
       description: newSetup.description,
       color: newSetup.color,
+      definedCapital: newSetup.definedCapital || 2000000,
       createdAt: new Date().toISOString(),
       tradesCount: 0,
       winCount: 0,
@@ -1099,18 +1541,21 @@ export default function App() {
     setSetups((prev) => [s, ...prev]);
   };
 
+  const handleUpdateSetupCapital = (setupId: string, newCapital: number) => {
+    setSetups((prev) =>
+      prev.map((s) => (s.id === setupId ? { ...s, definedCapital: newCapital } : s))
+    );
+  };
+
   const handleCreateQuickSetup = (name: string) => {
     if (!setups.some((s) => s.name.toLowerCase() === name.toLowerCase())) {
       handleCreateSetup({
         name,
         description: 'Quick Setup created from Order Modal',
         color: '#0284c7',
+        definedCapital: 2000000,
       });
     }
-  };
-
-  const handleDeleteSetup = (setupId: string) => {
-    setSetups((prev) => prev.filter((s) => s.id !== setupId));
   };
 
   // -------------------------------------------------------------
@@ -1123,7 +1568,24 @@ export default function App() {
     const totalQty = Math.abs(pos.quantity);
     let exitQty = Math.round((totalQty * (percentage / 100)) / pos.lotSize) * pos.lotSize;
     exitQty = Math.max(pos.lotSize, Math.min(totalQty, exitQty));
-    if (percentage === 100) exitQty = totalQty;
+    if (percentage === 100) {
+      exitQty = totalQty;
+      // Auto-cancel open SL & Target orders for this position
+      setOrders((prev) => {
+        const next = prev.map((o) =>
+          o.parentPositionId === positionId && o.status === 'OPEN'
+            ? {
+                ...o,
+                status: 'CANCELLED' as const,
+                statusMessage: 'Cancelled (Position Closed)',
+                completedAt: new Date().toISOString(),
+              }
+            : o
+        );
+        ordersRef.current = next;
+        return next;
+      });
+    }
 
     const quote = quotesMap[pos.symbol];
     const ltp = quote ? quote.ltp : pos.lastPrice;
@@ -1149,6 +1611,22 @@ export default function App() {
       const ltp = quote ? quote.ltp : pos.lastPrice;
       const side: TransactionType = pos.quantity > 0 ? 'SELL' : 'BUY';
 
+      // Auto-cancel open SL & Target orders for this position
+      setOrders((prev) => {
+        const next = prev.map((o) =>
+          o.parentPositionId === pid && o.status === 'OPEN'
+            ? {
+                ...o,
+                status: 'CANCELLED' as const,
+                statusMessage: 'Cancelled (Group Exit)',
+                completedAt: new Date().toISOString(),
+              }
+            : o
+        );
+        ordersRef.current = next;
+        return next;
+      });
+
       handlePlaceOrder({
         symbol: pos.symbol,
         transactionType: side,
@@ -1162,6 +1640,22 @@ export default function App() {
   };
 
   const handleExitAllPositions = () => {
+    // Auto-cancel all open SL & Target orders
+    setOrders((prev) => {
+      const next = prev.map((o) =>
+        o.parentPositionId && o.status === 'OPEN'
+          ? {
+              ...o,
+              status: 'CANCELLED' as const,
+              statusMessage: 'Cancelled (Exit All Positions)',
+              completedAt: new Date().toISOString(),
+            }
+          : o
+      );
+      ordersRef.current = next;
+      return next;
+    });
+
     positions
       .filter((pos) => pos.quantity !== 0 && pos.status !== 'CLOSED')
       .forEach((pos) => {
@@ -1180,6 +1674,21 @@ export default function App() {
         });
       });
   };
+
+  // 15b. Settle / Archive closed positions to PnL (EOD rollover / manual settle)
+  const handleSettleClosedPositions = () => {
+    setPositions((prev) => prev.filter((p) => p.quantity !== 0 && p.status !== 'CLOSED'));
+    try {
+      soundManager.play('order_placed');
+    } catch {}
+  };
+
+  // Today's Booked Profit (Realized P&L from trades closed today)
+  const todayRealizedPnl = useMemo(() => {
+    return positions
+      .filter((p) => (p.quantity === 0 || p.status === 'CLOSED') && isTodayIST(p.closedAt || p.updatedAt))
+      .reduce((acc, p) => acc + (p.realizedPnl || 0), 0);
+  }, [positions]);
 
   // -------------------------------------------------------------
   // 16. Watchlist Handlers & Scrip Master
@@ -1305,10 +1814,126 @@ export default function App() {
           localStorage.setItem('tradesmart_authenticated', '1');
           localStorage.setItem('tradesmart_username', validUser);
           soundManager.play('order_placed');
+
+          // Switch and load this user's persistent terminal state from backend
+          try {
+            const stateRes = await fetch(`/api/terminal/state?username=${encodeURIComponent(validUser)}`);
+            if (stateRes.ok) {
+              const remote = await stateRes.json();
+              if (remote && Object.keys(remote).length > 0) {
+                if (remote.positions && Array.isArray(remote.positions)) {
+                  const cleanPositions = remote.positions.filter((p: any) => {
+                    const isOpen = p.quantity !== 0 && p.status !== 'CLOSED';
+                    if (isOpen) return true;
+                    return isTodayIST(p.closedAt || p.updatedAt);
+                  });
+                  setPositions(cleanPositions);
+                  localStorage.setItem('tradesmart_positions_v3', JSON.stringify(cleanPositions));
+                } else {
+                  setPositions([]);
+                  localStorage.setItem('tradesmart_positions_v3', JSON.stringify([]));
+                }
+
+                if (remote.watchlist && Array.isArray(remote.watchlist)) {
+                  setWatchlistInstruments(remote.watchlist);
+                  localStorage.setItem('tradesmart_user_watchlist', JSON.stringify(remote.watchlist));
+                  const syms: string[] = [];
+                  remote.watchlist.forEach((w: any) => {
+                    if (w.symbol) syms.push(w.symbol);
+                    if (w.rawSymbol && w.rawSymbol !== w.symbol) syms.push(w.rawSymbol);
+                  });
+                  if (syms.length > 0) liveSubscribe(syms, validUser);
+                }
+
+                if (remote.funds && typeof remote.funds === 'object' && Object.keys(remote.funds).length > 0) {
+                  setFunds(remote.funds);
+                  localStorage.setItem('tradesmart_funds_v3', JSON.stringify(remote.funds));
+                } else {
+                  const freshFunds = {
+                    startingCapital: DEFAULT_CAPITAL,
+                    availableCash: DEFAULT_CAPITAL,
+                    usedMargin: 0,
+                    grossMargin: 0,
+                    hedgeDiscount: 0,
+                    realizedPnl: 0,
+                    unrealizedPnl: 0,
+                    netPnl: 0,
+                  };
+                  setFunds(freshFunds);
+                  localStorage.setItem('tradesmart_funds_v3', JSON.stringify(freshFunds));
+                }
+
+                if (remote.orders && Array.isArray(remote.orders)) {
+                  setOrders(remote.orders);
+                  localStorage.setItem('tradesmart_orders_v3', JSON.stringify(remote.orders));
+                } else {
+                  setOrders([]);
+                  localStorage.setItem('tradesmart_orders_v3', JSON.stringify([]));
+                }
+
+                if (remote.ledger && Array.isArray(remote.ledger)) {
+                  setLedger(remote.ledger);
+                  localStorage.setItem('tradesmart_ledger_v3', JSON.stringify(remote.ledger));
+                }
+
+                if (remote.setups && Array.isArray(remote.setups)) {
+                  setSetups(remote.setups);
+                  localStorage.setItem('tradesmart_setups', JSON.stringify(remote.setups));
+                }
+              } else {
+                // New user - give completely fresh isolated ₹1 Cr account!
+                setPositions([]);
+                setOrders([]);
+                const freshFunds = {
+                  startingCapital: DEFAULT_CAPITAL,
+                  availableCash: DEFAULT_CAPITAL,
+                  usedMargin: 0,
+                  grossMargin: 0,
+                  hedgeDiscount: 0,
+                  realizedPnl: 0,
+                  unrealizedPnl: 0,
+                  netPnl: 0,
+                };
+                setFunds(freshFunds);
+                const freshLedger = [
+                  {
+                    id: 1,
+                    timestamp: new Date().toISOString(),
+                    particulars: 'Initial Virtual Trading Capital Allocation (₹1.00 Cr)',
+                    voucherType: 'DEPOSIT',
+                    debit: 0,
+                    credit: DEFAULT_CAPITAL,
+                    runningBalance: DEFAULT_CAPITAL,
+                    referenceId: 'VIRTUAL-INIT-1CR',
+                  },
+                ];
+                setLedger(freshLedger);
+                setWatchlistInstruments(INITIAL_WATCHLIST_INSTRUMENTS);
+
+                localStorage.setItem('tradesmart_positions_v3', JSON.stringify([]));
+                localStorage.setItem('tradesmart_orders_v3', JSON.stringify([]));
+                localStorage.setItem('tradesmart_funds_v3', JSON.stringify(freshFunds));
+                localStorage.setItem('tradesmart_ledger_v3', JSON.stringify(freshLedger));
+                localStorage.setItem('tradesmart_user_watchlist', JSON.stringify(INITIAL_WATCHLIST_INSTRUMENTS));
+              }
+            }
+          } catch (e) {
+            console.error('State load error on login:', e);
+          }
+
+          // Trigger live feed connect for this user
+          liveConnect(undefined, validUser).catch(() => {});
+
           return true;
         }
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || 'Invalid User ID or Password');
       }
-    } catch {
+    } catch (err: any) {
+      if (err?.message && err.message !== 'Failed to fetch') {
+        throw err;
+      }
       // Backend offline fallback
     }
 
@@ -1357,8 +1982,14 @@ export default function App() {
           }
           return true;
         }
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || 'Invalid User ID or Password');
       }
-    } catch {
+    } catch (err: any) {
+      if (err?.message && err.message !== 'Failed to fetch') {
+        throw err;
+      }
       // Backend offline fallback
     }
 
@@ -1414,6 +2045,8 @@ export default function App() {
         isAfter310={isAfter310}
         isAfter315={isAfter315}
         onSimulateTimeJump={handleSimulateTimeJump}
+        license={license}
+        onOpenLicense={() => setIsLicenseModalOpen(true)}
       />
 
       {/* Main Terminal Workspace (Left Watchlist + Right Tabs) */}
@@ -1446,13 +2079,23 @@ export default function App() {
               onExitAllPositions={handleExitAllPositions}
               onExitGroupPositions={handleExitGroupPositions}
               unrealizedPnl={funds.unrealizedPnl}
-              realizedPnl={funds.realizedPnl}
-              totalNetPnl={funds.netPnl}
+              todayRealizedPnl={todayRealizedPnl}
+              totalRealizedPnl={funds.realizedPnl}
+              totalNetPnl={todayRealizedPnl + funds.unrealizedPnl}
+              onSettleClosedPositions={handleSettleClosedPositions}
+              onSetSlTarget={handleSetSlTarget}
+              orders={orders}
+              availableCash={funds.availableCash}
+              usedMargin={funds.usedMargin}
             />
           )}
 
           {activeTab === 'orders' && (
-            <OrdersTab orders={orders} onCancelOrder={handleCancelOrder} />
+            <OrdersTab
+              orders={orders}
+              onCancelOrder={handleCancelOrder}
+              onModifyOrder={handleModifyOrder}
+            />
           )}
 
           {activeTab === 'setups' && (
@@ -1461,7 +2104,7 @@ export default function App() {
               positions={positions}
               orders={orders}
               onCreateSetup={handleCreateSetup}
-              onDeleteSetup={handleDeleteSetup}
+              onUpdateSetupCapital={handleUpdateSetupCapital}
               startingCapital={funds.startingCapital}
             />
           )}
@@ -1469,7 +2112,6 @@ export default function App() {
           {activeTab === 'funds' && (
             <FundsTab
               funds={funds}
-              onResetCapital={handleResetCapital}
             />
           )}
 
@@ -1539,6 +2181,17 @@ export default function App() {
         currentUsername={username}
         onUpdateCredentials={handleUpdateCredentials}
       />
+
+      {/* Hardware Machine-Locked License & DRM Modal */}
+      {isLicenseModalOpen && (
+        <LicenseModal
+          license={license}
+          onClose={() => setIsLicenseModalOpen(false)}
+          onActivate={handleActivateLicense}
+          onStartTrial={handleStartTrial}
+          isBlocking={license ? !license.is_active : false}
+        />
+      )}
     </div>
   );
 }

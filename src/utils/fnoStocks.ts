@@ -403,3 +403,23 @@ export function getContractKey(symbol: string): string {
   return clean.replace(/\s+/g, '');
 }
 
+/**
+ * Checks whether an ISO date string matches today's date in Indian Standard Time (IST).
+ */
+export function isTodayIST(isoString?: string): boolean {
+  if (!isoString) return false;
+  try {
+    const d = new Date(isoString);
+    if (isNaN(d.getTime())) return false;
+    const fmt = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    return fmt.format(d) === fmt.format(new Date());
+  } catch {
+    return false;
+  }
+}
+

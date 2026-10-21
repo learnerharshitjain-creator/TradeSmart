@@ -160,18 +160,18 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             )}
           </button>
 
-          {/* Default Credentials Help Box */}
-          <div className="p-3 bg-[#f8fafc] border border-[#e2e8f0] rounded text-[11px] text-[#64748b] space-y-1">
+          {/* Default Credentials & New Account Info Box */}
+          <div className="p-3 bg-[#f8fafc] border border-[#e2e8f0] rounded text-[11px] text-[#64748b] space-y-1.5">
             <div className="flex items-center gap-1 font-semibold text-[#334155]">
               <KeyRound className="w-3.5 h-3.5 text-[#0284c7]" />
-              <span>Default Credentials:</span>
+              <span>Multi-User Isolated Terminal:</span>
             </div>
             <div className="flex justify-between font-mono text-[10px] text-[#475569] bg-white p-1.5 rounded border border-[#e2e8f0]">
-              <span>User ID: <strong>TRADER1</strong></span>
-              <span>Password: <strong>trade123</strong></span>
+              <span>Admin: <strong>TRADER1</strong></span>
+              <span>Pass: <strong>trade123</strong></span>
             </div>
-            <p className="text-[10px] text-[#94a3b8] text-center pt-0.5">
-              (You can change your User ID & Password inside terminal)
+            <p className="text-[10.5px] text-[#0284c7] font-medium leading-tight">
+              ✨ <strong>Friend / New User?</strong> Type your own User ID & Password to start with your private ₹1.00 Cr virtual capital!
             </p>
           </div>
         </form>

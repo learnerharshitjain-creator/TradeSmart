@@ -12,12 +12,19 @@ export interface SetupItem {
   description?: string;
   color?: string;
   createdAt: string;
+  definedCapital?: number;   // Defined/allocated capital for this setup (e.g. ₹20,00,000)
+  deployedMargin?: number;   // Realtime margin deployed in active open positions
+  remainingCapital?: number; // definedCapital - deployedMargin
   tradesCount: number;
   winCount: number;
   lossCount: number;
   totalPnl: number;
   realizedPnl: number;
+  unrealizedPnl?: number;
   winRate: number;      // in percentage
+  avgWin?: number;      // Average profit in ₹ on winning trades
+  avgLoss?: number;     // Average loss in ₹ on losing trades
+  sharpeRatio?: number; // Sharpe ratio
   profitFactor: number; // gross win / gross loss
   riskReward: number;   // avg win / avg loss
   roi: number;          // return on margin allocated
@@ -86,6 +93,9 @@ export interface OrderItem {
   strategyTag: string; // The selected setup name
   placedAt: string;
   completedAt?: string;
+  parentPositionId?: string; // Linked position ID for SL / Target
+  isStopLoss?: boolean;      // True if order is Stop Loss trigger
+  isTarget?: boolean;        // True if order is Target limit
 }
 
 export interface PositionItem {
@@ -108,6 +118,10 @@ export interface PositionItem {
   exitPrice?: number;
   status?: 'OPEN' | 'CLOSED';
   closedAt?: string;
+  slPrice?: number;          // Active SL price set from Positions tab
+  targetPrice?: number;      // Active Target price set from Positions tab
+  slOrderId?: string;
+  targetOrderId?: string;
 }
 
 export interface PositionGroup {
@@ -155,4 +169,15 @@ export interface SmartAPIConfig {
   mode: 'SIMULATOR' | 'SMARTAPI_LIVE';
   lastConnectedAt?: string;
   fetchedInstrumentsCount?: number;
+}
+
+export interface LicenseInfo {
+  machine_id: string;
+  is_active: boolean;
+  status: 'PRO_ACTIVE' | 'TRIAL_ACTIVE' | 'EXPIRED' | 'UNLICENSED';
+  plan: 'YEAR' | 'MONTH' | 'LIFETIME' | 'TRIAL' | 'NONE';
+  expiry_date: string;
+  days_left: number;
+  can_start_trial: boolean;
+  message: string;
 }

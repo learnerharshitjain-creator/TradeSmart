@@ -1,17 +1,12 @@
 services:
   - type: web
-    name: tradesmart-trading-platform
-    env: python
-    region: oregon
+    name: tradesmart-terminal
+    env: docker
+    region: singapore
     plan: free
-    buildCommand: "pip install -r requirements.txt"
-    startCommand: "uvicorn app:app --host 0.0.0.0 --port $PORT"
+    dockerfilePath: Dockerfile
     envVars:
-      - key: PYTHON_VERSION
-        value: 3.10.12
+      - key: PORT
+        value: 8000
       - key: DB_PATH
-        value: /var/data/trading.db
-    disk:
-      name: trading-data
-      mountPath: /var/data
-      sizeGB: 1
+        value: trading.db

@@ -82,9 +82,12 @@ def _implied_vol(price: float, spot: float, strike: float, t: float, opt: str) -
 
 
 class LiveFeed:
-    def __init__(self) -> None:
+    master: List[Dict[str, Any]] = []
+
+    def __init__(self, username: str = "TRADER1") -> None:
+        self.username = (username or "TRADER1").strip().upper()
         self.lock = threading.Lock()
-        self.broker = os.getenv("ACTIVE_BROKER", "angelone")
+        self.broker = "angelone"
         self.smart = None
         self.jwt: Optional[str] = None
         self.fyers_app_id: Optional[str] = None
@@ -94,7 +97,6 @@ class LiveFeed:
         self.last_update: float = 0.0
         self.last_login: float = 0.0
 
-        self.master: List[Dict[str, Any]] = []
         self.universe: Dict[str, Dict[str, Any]] = {}   # display symbol -> instrument meta
         self.extra: set = set()                        # extra symbols (open positions / user added)
         self.quotes: Dict[str, Dict[str, Any]] = {}
@@ -111,16 +113,27 @@ class LiveFeed:
         db_cfg = {}
         try:
             from database import get_broker_config
-            db_cfg = get_broker_config()
+            db_cfg = get_broker_config(username=self.username)
         except Exception:
             pass
 
         if b == "angelone":
+            api_key = db_cfg.get("angel_api_key", "")
+            client_id = db_cfg.get("angel_client_id", "")
+            mpin = db_cfg.get("angel_mpin", "")
+            totp = db_cfg.get("angel_totp_secret", "")
+
+            if self.username == "TRADER1":
+                api_key = api_key or os.getenv("ANGEL_API_KEY", "")
+                client_id = client_id or os.getenv("ANGEL_CLIENT_ID", "")
+                mpin = mpin or os.getenv("ANGEL_MPIN", "")
+                totp = totp or os.getenv("ANGEL_TOTP_SECRET", "")
+
             c = {
-                "api_key": os.getenv("ANGEL_API_KEY") or db_cfg.get("angel_api_key", ""),
-                "client_id": os.getenv("ANGEL_CLIENT_ID") or db_cfg.get("angel_client_id", ""),
-                "mpin": os.getenv("ANGEL_MPIN") or db_cfg.get("angel_mpin", ""),
-                "totp": os.getenv("ANGEL_TOTP_SECRET") or db_cfg.get("angel_totp_secret", ""),
+                "api_key": api_key,
+                "client_id": client_id,
+                "mpin": mpin,
+                "totp": totp,
             }
             missing = [k for k, v in c.items() if not v]
             if missing:
@@ -130,10 +143,19 @@ class LiveFeed:
                 )
             return c
         elif b == "fyers":
+            app_id = db_cfg.get("fyers_app_id", "")
+            access_token = db_cfg.get("fyers_access_token", "")
+            secret_key = db_cfg.get("fyers_secret_key", "")
+
+            if self.username == "TRADER1":
+                app_id = app_id or os.getenv("FYERS_APP_ID", "")
+                access_token = access_token or os.getenv("FYERS_ACCESS_TOKEN", "")
+                secret_key = secret_key or os.getenv("FYERS_SECRET_KEY", "")
+
             c = {
-                "app_id": os.getenv("FYERS_APP_ID") or db_cfg.get("fyers_app_id", ""),
-                "access_token": os.getenv("FYERS_ACCESS_TOKEN") or db_cfg.get("fyers_access_token", ""),
-                "secret_key": os.getenv("FYERS_SECRET_KEY") or db_cfg.get("fyers_secret_key", ""),
+                "app_id": app_id,
+                "access_token": access_token,
+                "secret_key": secret_key,
             }
             missing = []
             if not c["app_id"]: missing.append("App ID")
@@ -188,27 +210,41 @@ class LiveFeed:
     # Instruments
     # ------------------------------------------------------------------
     def load_master(self) -> None:
+        if LiveFeed.master:
+            self.master = LiveFeed.master
+            return
+
         cache_file = os.path.join(os.path.dirname(__file__), "scrip_master_cache.json")
         raw_data = None
+
+        # 1. Prefer local cached scrip master for instant zero-delay terminal startup
         if os.path.exists(cache_file):
             try:
-                mtime = os.path.getmtime(cache_file)
-                # Cache valid for 12 hours
-                if time.time() - mtime < 12 * 3600:
-                    with open(cache_file, "r") as f:
-                        raw_data = json.load(f)
-            except Exception:
+                with open(cache_file, "r", encoding="utf-8") as f:
+                    raw_data = json.load(f)
+            except Exception as e:
+                print(f"[LiveFeed] Cache load error: {e}")
                 raw_data = None
 
+        # 2. If no cache found, safely attempt download without crashing
         if not raw_data:
-            r = requests.get(SCRIP_MASTER_URL, timeout=60)
-            r.raise_for_status()
-            raw_data = r.json()
             try:
-                with open(cache_file, "w") as f:
-                    json.dump(raw_data, f)
-            except Exception:
-                pass
+                print("[LiveFeed] Fetching Angel One scrip master from network...")
+                r = requests.get(SCRIP_MASTER_URL, timeout=30)
+                r.raise_for_status()
+                raw_data = r.json()
+                try:
+                    with open(cache_file, "w", encoding="utf-8") as f:
+                        json.dump(raw_data, f)
+                except Exception:
+                    pass
+            except Exception as e:
+                print(f"[LiveFeed] Warning: Failed to download scrip master ({e}). Running in fallback mode.")
+                raw_data = []
+
+        if not raw_data or not isinstance(raw_data, list):
+            self.master = []
+            return
 
         rows = []
         for it in raw_data:
@@ -229,6 +265,7 @@ class LiveFeed:
             elif exch == "NSE" and (not itype or itype == "") and it.get("symbol", "").endswith("-EQ"):
                 rows.append(it)
 
+        LiveFeed.master = rows
         self.master = rows
 
     def _nearest_expiry(self, rows: List[Dict[str, Any]]) -> Optional[date]:
@@ -698,4 +735,21 @@ class LiveFeed:
             }
 
 
-live_feed = LiveFeed()
+_user_feeds: Dict[str, LiveFeed] = {}
+_feeds_lock = threading.Lock()
+
+def get_user_live_feed(username: str = "TRADER1") -> LiveFeed:
+    u = (username or "TRADER1").strip().upper()
+    with _feeds_lock:
+        if u not in _user_feeds:
+            feed = LiveFeed(username=u)
+            if LiveFeed.master:
+                feed.master = LiveFeed.master
+            else:
+                feed.load_master()
+            _user_feeds[u] = feed
+        return _user_feeds[u]
+
+# Primary singleton for default access
+live_feed = get_user_live_feed("TRADER1")
+

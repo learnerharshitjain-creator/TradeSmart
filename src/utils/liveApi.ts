@@ -38,55 +38,71 @@ export interface BrokerConfigResponse {
   };
 }
 
-export async function getBrokerConfig(): Promise<BrokerConfigResponse> {
-  const r = await fetch(`${BASE}/api/broker/config`);
+export function getActiveUser(): string {
+  try {
+    return localStorage.getItem('tradesmart_username') || 'TRADER1';
+  } catch {
+    return 'TRADER1';
+  }
+}
+
+export async function getBrokerConfig(username?: string): Promise<BrokerConfigResponse> {
+  const u = username || getActiveUser();
+  const r = await fetch(`${BASE}/api/broker/config?username=${encodeURIComponent(u)}`);
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
   return r.json();
 }
 
-export async function saveBrokerConfig(data: Partial<BrokerConfigResponse['angelone'] & BrokerConfigResponse['fyers']> & { broker: string; set_active?: boolean }): Promise<void> {
+export async function saveBrokerConfig(data: Partial<BrokerConfigResponse['angelone'] & BrokerConfigResponse['fyers']> & { broker: string; set_active?: boolean; username?: string }): Promise<void> {
+  const u = data.username || getActiveUser();
   const r = await fetch(`${BASE}/api/broker/config`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
+    body: JSON.stringify({ ...data, username: u }),
   });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
 }
 
-export async function connectBroker(broker: 'angelone' | 'fyers', creds?: Record<string, string>): Promise<{ instruments: number; broker: string }> {
+export async function connectBroker(broker: 'angelone' | 'fyers', creds?: Record<string, string>, username?: string): Promise<{ instruments: number; broker: string }> {
+  const u = username || getActiveUser();
   const r = await fetch(`${BASE}/api/broker/connect`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ broker, ...(creds || {}) }),
+    body: JSON.stringify({ broker, username: u, ...(creds || {}) }),
   });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
   return r.json();
 }
 
-export async function disconnectBroker(): Promise<void> {
-  await fetch(`${BASE}/api/broker/disconnect`, { method: 'POST' }).catch(() => undefined);
+export async function disconnectBroker(username?: string): Promise<void> {
+  const u = username || getActiveUser();
+  await fetch(`${BASE}/api/broker/disconnect?username=${encodeURIComponent(u)}`, { method: 'POST' }).catch(() => undefined);
 }
 
-export async function liveConnect(broker?: 'angelone' | 'fyers'): Promise<{ instruments: number; broker?: string }> {
+export async function liveConnect(broker?: 'angelone' | 'fyers', username?: string): Promise<{ instruments: number; broker?: string }> {
+  const u = username || getActiveUser();
   const r = await fetch(`${BASE}/api/live/connect`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ broker }),
+    body: JSON.stringify({ broker, username: u }),
   });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
   return r.json();
 }
 
-export async function liveQuotes(): Promise<LiveSnapshot> {
-  const r = await fetch(`${BASE}/api/live/quotes`);
+export async function liveQuotes(username?: string): Promise<LiveSnapshot> {
+  const u = username || getActiveUser();
+  const r = await fetch(`${BASE}/api/live/quotes?username=${encodeURIComponent(u)}`);
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
   return r.json();
 }
 
-export async function liveSubscribe(symbols: string[]): Promise<void> {
+export async function liveSubscribe(symbols: string[], username?: string): Promise<void> {
+  const u = username || getActiveUser();
   await fetch(`${BASE}/api/live/subscribe`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ symbols }),
+    body: JSON.stringify({ symbols, username: u }),
   }).catch(() => undefined);
 }
+
