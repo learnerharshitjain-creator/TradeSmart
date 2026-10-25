@@ -10,7 +10,7 @@ import urllib.request
 import urllib.error
 
 API_BASE = "https://api.render.com/v1"
-REPO_URL = "https://github.com/harshitendorfins-spec/TradeSmart"
+REPO_URL = "https://github.com/learnerharshitjain-creator/TradeSmart"
 
 def make_request(endpoint: str, api_key: str, method: str = "GET", data: dict = None):
     url = f"{API_BASE}{endpoint}"
