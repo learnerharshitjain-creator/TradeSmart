@@ -1,4 +1,4 @@
 @echo off
 title TradeSmart Launcher
-cd /d "C:\Users\TRADERDESK12E\Desktop\TradeSmart"
+cd /d "%~dp0"
 call run_desktop.bat

@@ -51,7 +51,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({ ledger }) => {
 
         <div className="flex items-center gap-2.5">
           <div className="flex items-center gap-1 text-xs">
-            {['ALL', 'TRADE', 'REALIZED_PNL', 'DEPOSIT'].map((type) => (
+            {['ALL', 'TRADE', 'CHARGES', 'REALIZED_PNL', 'DEPOSIT'].map((type) => (
               <button
                 key={type}
                 onClick={() => setFilterType(type)}
@@ -117,7 +117,12 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({ ledger }) => {
                   </td>
 
                   <td className="py-3 px-3">
-                    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#f0f0f0] text-[#555]">
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                      item.voucherType === 'CHARGES' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
+                      item.voucherType === 'TRADE' ? 'bg-blue-50 text-blue-700 border border-blue-200' :
+                      item.voucherType === 'REALIZED_PNL' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
+                      'bg-[#f0f0f0] text-[#555]'
+                    }`}>
                       {item.voucherType}
                     </span>
                   </td>

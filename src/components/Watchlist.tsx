@@ -20,7 +20,26 @@ export const Watchlist: React.FC<WatchlistProps> = ({
   onRemoveFromWatchlist,
   allAvailableInstruments,
 }) => {
-  const [activeSegmentFilter, setActiveSegmentFilter] = useState<string>('ALL');
+  // Watchlist 1 vs Watchlist 2 active tab
+  const [activeWatchlistTab, setActiveWatchlistTab] = useState<'1' | '2'>(() => {
+    return (localStorage.getItem('tradesmart_active_wl_tab') as '1' | '2') || '1';
+  });
+
+  // Symbols assigned to Watchlist 2 (stored in localStorage)
+  const [wl2Symbols, setWl2Symbols] = useState<Set<string>>(() => {
+    try {
+      const saved = localStorage.getItem('tradesmart_wl2_symbols');
+      return saved ? new Set(JSON.parse(saved)) : new Set<string>();
+    } catch {
+      return new Set<string>();
+    }
+  });
+
+  const saveWl2Symbols = (newSet: Set<string>) => {
+    setWl2Symbols(newSet);
+    localStorage.setItem('tradesmart_wl2_symbols', JSON.stringify(Array.from(newSet)));
+  };
+
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showSearchResults, setShowSearchResults] = useState<boolean>(false);
   const [backendResults, setBackendResults] = useState<any[]>([]);
@@ -37,7 +56,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Asynchronously query live Angel One scrip master (78,000+ real F&O contracts and cash equities)
+  // Asynchronously query live Angel One scrip master (81,000+ real F&O contracts and cash equities)
   useEffect(() => {
     const q = searchQuery.trim();
     if (q.length < 2) {
@@ -60,13 +79,13 @@ export const Watchlist: React.FC<WatchlistProps> = ({
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Search filter prioritizing real Angel One scrip master contracts (81,000+ real F&O contracts)
+  // Search filter prioritizing real Angel One scrip master contracts
   const searchResults = useMemo(() => {
     if (!searchQuery.trim()) return [];
     const q = searchQuery.toUpperCase().trim();
     const combined: any[] = [];
 
-    // 1. PRIMARY: Real Angel One master contracts from backend search (sorted nearest expiry first e.g. 19OCT!)
+    // 1. PRIMARY: Real Angel One master contracts from backend search
     backendResults.forEach((b) => {
       combined.push({
         symbol: b.symbol,
@@ -83,7 +102,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({
       });
     });
 
-    // 2. Custom parser matches (fallback or supplements)
+    // 2. Custom parser matches
     const customMatches = parseCustomFnoQueries(searchQuery);
     customMatches.forEach((m) => {
       if (!combined.some((c) => c.symbol === m.symbol || (m.rawSymbol && c.rawSymbol === m.rawSymbol))) {
@@ -109,22 +128,16 @@ export const Watchlist: React.FC<WatchlistProps> = ({
     return combined.slice(0, 50);
   }, [searchQuery, allAvailableInstruments, backendResults]);
 
-  const indexNames = useMemo(
-    () => ['NIFTY 50', 'BANK NIFTY', 'SENSEX', 'FINNIFTY', 'MIDCPNIFTY', 'BANKEX', 'NIFTY', 'BANKNIFTY'],
-    []
-  );
+  // Partition quotes into Watchlist 1 and Watchlist 2
+  const wl1Quotes = useMemo(() => {
+    return quotes.filter((q) => !wl2Symbols.has(q.symbol));
+  }, [quotes, wl2Symbols]);
 
-  // Segment filtering
-  const filteredQuotes = useMemo(() => {
-    if (activeSegmentFilter === 'ALL') return quotes;
-    if (activeSegmentFilter === 'STOCKS') {
-      return quotes.filter((q) => q.exchange === 'NSE' && !indexNames.includes(q.underlying) && q.type !== 'COMMODITY');
-    }
-    if (activeSegmentFilter === 'INDICES') {
-      return quotes.filter((q) => indexNames.includes(q.underlying) || q.type === 'INDEX');
-    }
-    return quotes;
-  }, [quotes, activeSegmentFilter, indexNames]);
+  const wl2Quotes = useMemo(() => {
+    return quotes.filter((q) => wl2Symbols.has(q.symbol));
+  }, [quotes, wl2Symbols]);
+
+  const displayedQuotes = activeWatchlistTab === '1' ? wl1Quotes : wl2Quotes;
 
   // Existing symbols set with whitespace & rawSymbol normalization
   const currentSymbols = useMemo(() => {
@@ -140,13 +153,35 @@ export const Watchlist: React.FC<WatchlistProps> = ({
   const handleSelectItem = (e: React.MouseEvent, item: any) => {
     e.preventDefault();
     e.stopPropagation();
+
+    if (activeWatchlistTab === '2') {
+      const next = new Set(wl2Symbols);
+      next.add(item.symbol);
+      saveWl2Symbols(next);
+    } else {
+      if (wl2Symbols.has(item.symbol)) {
+        const next = new Set(wl2Symbols);
+        next.delete(item.symbol);
+        saveWl2Symbols(next);
+      }
+    }
+
     onAddToWatchlist(item);
     setSearchQuery('');
     setShowSearchResults(false);
   };
 
+  const handleRemoveItem = (symbol: string) => {
+    if (wl2Symbols.has(symbol)) {
+      const next = new Set(wl2Symbols);
+      next.delete(symbol);
+      saveWl2Symbols(next);
+    }
+    onRemoveFromWatchlist(symbol);
+  };
+
   return (
-    <div className="flex flex-col h-full bg-white border-r border-[#e2e8f0] select-none w-full md:w-[370px] lg:w-[410px] shrink-0">
+    <div className="flex flex-col h-full bg-white select-none w-full">
       
       {/* Search Input Bar */}
       <div className="p-3 border-b border-[#f1f5f9] relative" ref={searchContainerRef}>
@@ -154,7 +189,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({
           <Search className="w-4 h-4 text-[#94a3b8] absolute left-3 pointer-events-none" />
           <input
             type="text"
-            placeholder="Search NIFTY, BANKNIFTY, Options, 210+ Stocks (e.g. 23150 CE, RELIANCE, TCS)..."
+            placeholder="Search NIFTY, BANKNIFTY, Options, 210+ Stocks (e.g. 23150 CE, HAL, RELIANCE)..."
             value={searchQuery}
             onChange={(e) => {
               setSearchQuery(e.target.value);
@@ -164,9 +199,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({
             onKeyDown={(e) => {
               if (e.key === 'Enter' && searchResults.length > 0) {
                 e.preventDefault();
-                onAddToWatchlist(searchResults[0]);
-                setSearchQuery('');
-                setShowSearchResults(false);
+                handleSelectItem(e as any, searchResults[0]);
               } else if (e.key === 'Escape') {
                 setShowSearchResults(false);
               }
@@ -179,7 +212,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({
                 setSearchQuery('');
                 setShowSearchResults(false);
               }}
-              className="absolute right-2.5 text-[#94a3b8] hover:text-[#475569]"
+              className="absolute right-2.5 text-[#94a3b8] hover:text-[#475569] cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -230,7 +263,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({
                       className="px-2.5 py-1 text-[11px] font-bold text-white bg-[#0284c7] hover:bg-[#0369a1] rounded flex items-center gap-1 active:scale-95 transition-all cursor-pointer shadow-2xs"
                     >
                       <Plus className="w-3 h-3" />
-                      <span>Add</span>
+                      <span>Add to WL{activeWatchlistTab}</span>
                     </button>
                   )}
                 </div>
@@ -240,46 +273,54 @@ export const Watchlist: React.FC<WatchlistProps> = ({
         )}
       </div>
 
-      {/* Segment Filter Strip (MCX Removed - Pure Equity Derivatives) */}
-      <div className="flex items-center gap-1 px-3 py-1.5 bg-[#f8fafc] border-b border-[#e2e8f0] overflow-x-auto text-xs">
-        {[
-          { key: 'ALL', label: 'All Contracts' },
-          { key: 'INDICES', label: 'Indices (Nifty, BankNifty...)' },
-          { key: 'STOCKS', label: 'F&O Stocks (210+)' },
-        ].map((seg) => (
+      {/* Simple Watchlist 1 and Watchlist 2 Switcher Tabs (Replaces complex All Contracts/Indices/F&O filter) */}
+      <div className="flex items-center px-3 py-1.5 bg-[#f8fafc] border-b border-[#e2e8f0]">
+        <div className="flex items-center gap-1.5 bg-slate-200/80 p-0.5 rounded-lg w-full text-xs font-bold">
           <button
-            key={seg.key}
-            onClick={() => setActiveSegmentFilter(seg.key)}
-            className={`px-2.5 py-1 text-[11px] font-semibold rounded whitespace-nowrap transition-colors cursor-pointer ${
-              activeSegmentFilter === seg.key
-                ? 'bg-[#0284c7] text-white shadow-2xs'
-                : 'text-[#64748b] hover:text-[#0f172a] hover:bg-[#e2e8f0]'
+            type="button"
+            onClick={() => {
+              setActiveWatchlistTab('1');
+              localStorage.setItem('tradesmart_active_wl_tab', '1');
+            }}
+            className={`flex-1 py-1 rounded-md transition-all text-center cursor-pointer ${
+              activeWatchlistTab === '1'
+                ? 'bg-white text-[#0284c7] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            {seg.label}
+            Watchlist 1 ({wl1Quotes.length})
           </button>
-        ))}
+          <button
+            type="button"
+            onClick={() => {
+              setActiveWatchlistTab('2');
+              localStorage.setItem('tradesmart_active_wl_tab', '2');
+            }}
+            className={`flex-1 py-1 rounded-md transition-all text-center cursor-pointer ${
+              activeWatchlistTab === '2'
+                ? 'bg-white text-[#0284c7] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Watchlist 2 ({wl2Quotes.length})
+          </button>
+        </div>
       </div>
 
       {/* Watchlist Instrument Rows */}
       <div className="flex-1 overflow-y-auto divide-y divide-[#f1f5f9]">
-        {quotes.length === 0 ? (
+        {displayedQuotes.length === 0 ? (
           <div className="flex flex-col items-center justify-center p-8 text-center text-[#64748b] h-64">
             <div className="w-10 h-10 rounded-full bg-blue-50 text-[#0284c7] flex items-center justify-center mb-2">
               <Search className="w-5 h-5" />
             </div>
-            <p className="text-xs font-bold text-[#0f172a]">Your Watchlist is empty</p>
+            <p className="text-xs font-bold text-[#0f172a]">Watchlist {activeWatchlistTab} is empty</p>
             <p className="text-[11px] text-[#64748b] mt-1 max-w-[220px]">
-              Search any of 210+ F&O stocks (TCS, INFY, TATAMOTORS) or Index strikes (NIFTY, BANK NIFTY, FINNIFTY) above to add contracts.
+              Search any of 210+ F&O stocks (HAL, RELIANCE, TCS) or Index strikes above to add contracts to Watchlist {activeWatchlistTab}.
             </p>
           </div>
-        ) : filteredQuotes.length === 0 ? (
-          <div className="flex flex-col items-center justify-center p-8 text-center text-[#64748b] h-48">
-            <p className="text-xs font-semibold text-[#0f172a]">No contracts in this view</p>
-            <p className="text-[11px] text-[#94a3b8] mt-1">Switch to "All Contracts" or search above to add</p>
-          </div>
         ) : (
-          filteredQuotes.map((quote) => {
+          displayedQuotes.map((quote) => {
             const isPositive = quote.change >= 0;
             return (
               <div
@@ -323,40 +364,53 @@ export const Watchlist: React.FC<WatchlistProps> = ({
                   </div>
                 </div>
 
-                {/* Quick Action Hover Buttons */}
-                <div className="absolute right-3 top-1/2 -translate-y-1/2 hidden group-hover:flex items-center gap-1.5 bg-white/95 px-1 py-0.5 rounded shadow-xs border border-[#cbd5e1]">
-                  {/* Buy Button */}
+                {/* Mobile Direct Action Buttons (Always accessible on touchscreens) */}
+                <div className="flex md:hidden items-center gap-1.5 pl-2 shrink-0">
                   <button
-                    onClick={() => onOpenOrderModal(quote, 'BUY')}
-                    title="Buy"
-                    className="w-7 h-6 flex items-center justify-center text-[11px] font-bold text-white bg-[#0284c7] hover:bg-[#0369a1] rounded shadow-2xs transition-colors"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenOrderModal(quote, 'BUY');
+                    }}
+                    className="px-2.5 py-1 text-xs font-black text-white bg-[#0284c7] active:bg-[#0369a1] rounded cursor-pointer shadow-xs"
                   >
                     B
                   </button>
-
-                  {/* Sell Button */}
                   <button
-                    onClick={() => onOpenOrderModal(quote, 'SELL')}
-                    title="Sell"
-                    className="w-7 h-6 flex items-center justify-center text-[11px] font-bold text-white bg-[#ea580c] hover:bg-[#c2410c] rounded shadow-2xs transition-colors"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenOrderModal(quote, 'SELL');
+                    }}
+                    className="px-2.5 py-1 text-xs font-black text-white bg-[#ea580c] active:bg-[#c2410c] rounded cursor-pointer shadow-xs"
                   >
                     S
                   </button>
+                </div>
 
-                  {/* Market Depth Button */}
+                {/* Desktop Hover Action Buttons */}
+                <div className="absolute right-3 top-1/2 -translate-y-1/2 hidden md:group-hover:flex items-center gap-1.5 bg-[#f8fafc] pl-2 z-10">
+                  <button
+                    onClick={() => onOpenOrderModal(quote, 'BUY')}
+                    className="px-2 py-0.5 text-xs font-bold text-white bg-[#0284c7] hover:bg-[#0369a1] rounded cursor-pointer transition-colors"
+                  >
+                    B
+                  </button>
+                  <button
+                    onClick={() => onOpenOrderModal(quote, 'SELL')}
+                    className="px-2 py-0.5 text-xs font-bold text-white bg-[#ea580c] hover:bg-[#c2410c] rounded cursor-pointer transition-colors"
+                  >
+                    S
+                  </button>
                   <button
                     onClick={() => onOpenDepthModal(quote)}
+                    className="p-1 text-[#64748b] hover:text-[#0f172a] hover:bg-[#e2e8f0] rounded cursor-pointer transition-colors"
                     title="Market Depth"
-                    className="w-6 h-6 flex items-center justify-center text-[#64748b] hover:text-[#0f172a] hover:bg-[#f1f5f9] rounded transition-colors"
                   >
                     <BarChart2 className="w-3.5 h-3.5" />
                   </button>
-
-                  {/* Delete Button */}
                   <button
-                    onClick={() => onRemoveFromWatchlist(quote.symbol)}
-                    title="Delete"
-                    className="w-6 h-6 flex items-center justify-center text-[#94a3b8] hover:text-[#dc2626] hover:bg-red-50 rounded transition-colors"
+                    onClick={() => handleRemoveItem(quote.symbol)}
+                    className="p-1 text-[#64748b] hover:text-[#dc2626] hover:bg-red-50 rounded cursor-pointer transition-colors"
+                    title="Remove from watchlist"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -368,9 +422,9 @@ export const Watchlist: React.FC<WatchlistProps> = ({
       </div>
 
       {/* Watchlist Footer */}
-      <div className="flex items-center justify-between px-3 py-2 border-t border-[#e2e8f0] bg-[#f8fafc] text-xs">
-        <span className="text-[11px] text-[#64748b] font-medium">Watchlist</span>
-        <span className="text-[11px] text-[#0284c7] font-semibold">{quotes.length} Items</span>
+      <div className="p-2 border-t border-[#f1f5f9] text-[11px] text-[#94a3b8] flex items-center justify-between px-3">
+        <span>Watchlist {activeWatchlistTab}</span>
+        <span>{displayedQuotes.length} / 50 Items</span>
       </div>
     </div>
   );

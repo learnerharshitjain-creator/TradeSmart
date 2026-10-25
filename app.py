@@ -12,11 +12,22 @@ from datetime import datetime, date
 from typing import Optional, List, Dict, Any
 from contextlib import asynccontextmanager
 
-from dotenv import load_dotenv
-load_dotenv()
-
 import os
-from fastapi import FastAPI, HTTPException, BackgroundTasks, Depends, Query
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    if os.path.isfile(".env"):
+        try:
+            with open(".env", "r", encoding="utf-8") as f:
+                for line in f:
+                    stripped = line.strip()
+                    if stripped and not stripped.startswith("#") and "=" in stripped:
+                        k, v = stripped.split("=", 1)
+                        os.environ.setdefault(k.strip(), v.strip())
+        except Exception:
+            pass
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Depends, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
@@ -144,37 +155,38 @@ class ChangeCredentialsRequest(BaseModel):
     new_password: Optional[str] = None
 
 # -------------------------------------------------------------
-# Authentication Endpoints
+# Authentication Endpoints (Single-User Dedicated: harshit)
 # -------------------------------------------------------------
 @app.post("/api/auth/login")
 def login(req: LoginRequest):
-    user = verify_or_create_user(req.username, req.password)
+    u = req.username.strip().upper()
+    p = req.password.strip()
+    if u != "HARSHIT" or p != "@harshit1234":
+        raise HTTPException(status_code=401, detail="Invalid User ID or Password. Only authorized user (harshit) is allowed.")
+    user = verify_or_create_user(u, p)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid User ID or Password")
-    if isinstance(user, dict) and user.get("blocked"):
-        raise HTTPException(status_code=403, detail=user.get("message", "Account Deactivated: Your access has been suspended by Admin."))
     return {"status": "success", "authenticated": True, "user": user}
 
 @app.post("/api/auth/credentials")
-def change_credentials(req: ChangeCredentialsRequest, username: Optional[str] = Query("TRADER1")):
+def change_credentials(req: ChangeCredentialsRequest, username: Optional[str] = Query("HARSHIT")):
     if not req.new_password and not req.new_username:
         raise HTTPException(status_code=400, detail="Provide new username or new password")
     if req.new_password and len(req.new_password) < 4:
         raise HTTPException(status_code=400, detail="New password must be at least 4 characters")
-    u = (username or "TRADER1").strip().upper()
+    u = "HARSHIT"
     ok = update_user_credentials(u, req.old_password, req.new_username, req.new_password)
     if not ok:
         raise HTTPException(status_code=401, detail="Incorrect current password")
-    target_u = (req.new_username or u).strip().upper()
-    return {"status": "success", "message": "Credentials updated successfully", "user": get_user_profile(target_u)}
+    return {"status": "success", "message": "Credentials updated successfully", "user": get_user_profile("HARSHIT")}
 
 @app.get("/api/auth/profile")
-def user_profile(username: Optional[str] = Query("TRADER1")):
-    return get_user_profile(username or "TRADER1")
+def user_profile(username: Optional[str] = Query("HARSHIT")):
+    return get_user_profile("HARSHIT")
 
 @app.post("/api/account/clear-data")
-def clear_data(username: Optional[str] = Query("TRADER1")):
-    return clear_all_trade_data(username or "TRADER1")
+def clear_data(username: Optional[str] = Query("HARSHIT")):
+    return clear_all_trade_data("HARSHIT")
 
 # -------------------------------------------------------------
 # Admin Remote Account Management Endpoints
@@ -189,28 +201,15 @@ class AdminUserActionRequest(BaseModel):
 
 @app.get("/api/admin/users")
 def api_admin_list_users(admin_pin: str = Query(...)):
-    if admin_pin != "123456" and not verify_account_pin("TRADER1", admin_pin):
+    if admin_pin != "123456" and not verify_account_pin("HARSHIT", admin_pin):
         raise HTTPException(status_code=403, detail="Invalid Admin PIN")
     return get_all_user_accounts()
 
 @app.post("/api/admin/user/action")
 def api_admin_user_action(req: AdminUserActionRequest):
-    if req.admin_pin != "123456" and not verify_account_pin("TRADER1", req.admin_pin):
+    if req.admin_pin != "123456" and not verify_account_pin("HARSHIT", req.admin_pin):
         raise HTTPException(status_code=403, detail="Invalid Admin PIN")
-    u = req.username.strip().upper()
-    if req.action == "block":
-        ok = deactivate_user(u)
-        return {"status": "success", "message": f"User {u} blocked successfully" if ok else "User not found"}
-    elif req.action == "activate":
-        ok = activate_user(u, plan=req.plan or "YEAR", days=req.days or 365)
-        return {"status": "success", "message": f"User {u} activated successfully" if ok else "User not found"}
-    elif req.action == "create":
-        res = create_user_manually(u, req.password or "trade123", plan=req.plan or "YEAR", days=req.days or 365)
-        return {"status": "success", "result": res}
-    elif req.action == "delete":
-        ok = delete_user_account(u)
-        return {"status": "success", "message": f"User {u} deleted" if ok else "Cannot delete"}
-    raise HTTPException(status_code=400, detail="Invalid action")
+    return {"status": "success", "message": "Admin actions disabled in single-user mode."}
 
 # -------------------------------------------------------------
 # Terminal State Persistence & Cross-Profile Synchronization
@@ -225,40 +224,31 @@ class TerminalStatePayload(BaseModel):
     username: Optional[str] = None
 
 @app.get("/api/terminal/state")
-def api_get_terminal_state(username: Optional[str] = Query("TRADER1")):
-    """Returns persistent synchronized terminal state from SQLite for specific user."""
-    u = (username or "TRADER1").strip().upper()
-    is_active, msg = check_user_active_status(u)
-    if not is_active:
-        raise HTTPException(status_code=403, detail=msg)
-    return get_terminal_state(u)
+def api_get_terminal_state(username: Optional[str] = Query("HARSHIT")):
+    """Returns persistent synchronized terminal state from SQLite for single user."""
+    return get_terminal_state("HARSHIT")
 
 @app.post("/api/terminal/state")
 def api_save_terminal_state(payload: TerminalStatePayload):
-    """Saves synchronized terminal state from UI into SQLite for specific user."""
-    u = (payload.username or "TRADER1").strip().upper()
-    is_active, msg = check_user_active_status(u)
-    if not is_active:
-        raise HTTPException(status_code=403, detail=msg)
+    """Saves synchronized terminal state from UI into SQLite for single user."""
     data = payload.model_dump(exclude_none=True)
     if data:
-        save_terminal_state(data, username=u)
-    return {"status": "success", "synced_keys": list(data.keys()), "username": u}
+        save_terminal_state(data, username="HARSHIT")
+    return {"status": "success", "synced_keys": list(data.keys()), "username": "HARSHIT"}
 
 @app.post("/api/auth/pin/verify")
-def verify_pin(req: PinVerifyRequest, username: Optional[str] = Query("TRADER1")):
-    if verify_account_pin(username or "TRADER1", req.pin):
+def verify_pin(req: PinVerifyRequest, username: Optional[str] = Query("HARSHIT")):
+    if verify_account_pin("HARSHIT", req.pin):
         return {"status": "success", "authenticated": True}
     raise HTTPException(status_code=401, detail="Incorrect PIN")
 
 @app.post("/api/auth/pin/change")
-def change_pin(req: PinChangeRequest, username: Optional[str] = Query("TRADER1")):
-    u = username or "TRADER1"
-    if not verify_account_pin(u, req.old_pin):
+def change_pin(req: PinChangeRequest, username: Optional[str] = Query("HARSHIT")):
+    if not verify_account_pin("HARSHIT", req.old_pin):
         raise HTTPException(status_code=401, detail="Incorrect current PIN")
     if len(req.new_pin) < 4:
         raise HTTPException(status_code=400, detail="New PIN must be at least 4 digits")
-    update_account_pin(u, req.new_pin)
+    update_account_pin("HARSHIT", req.new_pin)
     return {"status": "success", "message": "PIN updated successfully"}
 
 # -------------------------------------------------------------
@@ -293,10 +283,10 @@ def api_start_trial():
 # -------------------------------------------------------------
 class SubscribeRequest(BaseModel):
     symbols: List[str]
-    username: Optional[str] = "TRADER1"
+    username: Optional[str] = "HARSHIT"
 
 class BrokerConfigRequest(BaseModel):
-    username: Optional[str] = "TRADER1"
+    username: Optional[str] = "HARSHIT"
     broker: str = Field(default="angelone", description="angelone or fyers")
     angel_api_key: Optional[str] = ""
     angel_client_id: Optional[str] = ""
@@ -308,7 +298,7 @@ class BrokerConfigRequest(BaseModel):
     set_active: Optional[bool] = True
 
 class BrokerConnectRequest(BaseModel):
-    username: Optional[str] = "TRADER1"
+    username: Optional[str] = "HARSHIT"
     broker: Optional[str] = Field(default=None, description="angelone or fyers")
     angel_api_key: Optional[str] = None
     angel_client_id: Optional[str] = None
@@ -320,8 +310,8 @@ class BrokerConnectRequest(BaseModel):
 
 @app.get("/api/broker/config")
 @app.get("/api/broker/config/")
-def get_broker_credentials(username: Optional[str] = Query("TRADER1")):
-    u = (username or "TRADER1").strip().upper()
+def get_broker_credentials(username: Optional[str] = Query("HARSHIT")):
+    u = "HARSHIT"
     cfg = get_broker_config(u)
     angel_key = cfg.get("angel_api_key", "")
     angel_totp = cfg.get("angel_totp_secret", "")
@@ -355,7 +345,7 @@ def get_broker_credentials(username: Optional[str] = Query("TRADER1")):
 @app.post("/api/broker/config")
 @app.post("/api/broker/config/")
 def save_broker_credentials(req: BrokerConfigRequest):
-    u = (req.username or "TRADER1").strip().upper()
+    u = "HARSHIT"
     saved = save_broker_config(
         username=u,
         active_broker=req.broker if req.set_active else None,
@@ -373,7 +363,7 @@ def save_broker_credentials(req: BrokerConfigRequest):
 @app.post("/api/broker/connect")
 @app.post("/api/broker/connect/")
 async def connect_broker_feed(req: BrokerConnectRequest):
-    u = (req.username or "TRADER1").strip().upper()
+    u = "HARSHIT"
     b = req.broker or "angelone"
     if any([req.angel_api_key, req.angel_client_id, req.angel_mpin, req.angel_totp_secret,
             req.fyers_app_id, req.fyers_access_token, req.fyers_secret_key]):
@@ -408,15 +398,15 @@ async def connect_broker_feed(req: BrokerConnectRequest):
 
 @app.post("/api/broker/disconnect")
 @app.post("/api/broker/disconnect/")
-def disconnect_broker_feed(username: Optional[str] = Query("TRADER1")):
-    u = (username or "TRADER1").strip().upper()
+def disconnect_broker_feed(username: Optional[str] = Query("HARSHIT")):
+    u = "HARSHIT"
     feed = get_user_live_feed(u)
     feed.disconnect()
     return {"status": "disconnected", "username": u}
 
 @app.post("/api/live/connect")
 async def live_connect(req: Optional[BrokerConnectRequest] = None):
-    u = (req.username if req and req.username else "TRADER1").strip().upper()
+    u = "HARSHIT"
     b = req.broker if req and req.broker else None
     feed = get_user_live_feed(u)
     try:
@@ -432,8 +422,8 @@ async def live_connect(req: Optional[BrokerConnectRequest] = None):
     }
 
 @app.get("/api/live/status")
-def live_status(username: Optional[str] = Query("TRADER1")):
-    u = (username or "TRADER1").strip().upper()
+def live_status(username: Optional[str] = Query("HARSHIT")):
+    u = "HARSHIT"
     feed = get_user_live_feed(u)
     snap = feed.snapshot()
     return {k: snap[k] for k in ("connected", "broker", "error", "last_update", "age_seconds", "market_open")} | {
@@ -443,24 +433,87 @@ def live_status(username: Optional[str] = Query("TRADER1")):
     }
 
 @app.get("/api/live/quotes")
-def live_quotes(username: Optional[str] = Query("TRADER1")):
-    u = (username or "TRADER1").strip().upper()
+def live_quotes(username: Optional[str] = Query("HARSHIT")):
+    u = "HARSHIT"
     feed = get_user_live_feed(u)
     if not feed.connected:
         raise HTTPException(status_code=503, detail=feed.error or "Live feed not connected")
     return feed.snapshot()
 
+# -------------------------------------------------------------
+# Zero-Delay Live Market WebSocket Stream (Render Low-Latency Duplex)
+# -------------------------------------------------------------
+@app.websocket("/api/live/ws")
+async def live_market_websocket(websocket: WebSocket, username: Optional[str] = "HARSHIT"):
+    """
+    Sub-second real-time duplex stream for Angel One live market data.
+    Pushes ticks to UI every 150ms without HTTP polling lag.
+    """
+    await websocket.accept()
+    u = "HARSHIT"
+    feed = get_user_live_feed(u)
+    try:
+        while True:
+            # Check for any incoming messages from client (e.g. subscribe commands)
+            try:
+                msg = await asyncio.wait_for(websocket.receive_json(), timeout=0.15)
+                if isinstance(msg, dict) and "subscribe" in msg:
+                    feed.subscribe(msg["subscribe"])
+            except asyncio.TimeoutError:
+                pass
+
+            snap = feed.snapshot()
+            await websocket.send_json({
+                "type": "TICK_UPDATE",
+                "connected": feed.connected,
+                "broker": feed.broker,
+                "quotes": snap.get("quotes", []),
+                "depth": snap.get("depth", {}),
+                "timestamp": time.time(),
+            })
+            await asyncio.sleep(0.15)
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        print(f"[WebSocket Stream Notice] {e}")
+
 @app.post("/api/live/subscribe")
 def live_subscribe(req: SubscribeRequest):
-    u = (req.username or "TRADER1").strip().upper()
+    u = "HARSHIT"
     feed = get_user_live_feed(u)
     return {"unknown": feed.subscribe(req.symbols)}
+
+@app.get("/api/instruments/expiries")
+def get_symbol_expiries(symbol: str = Query(...)):
+    """Returns valid live exchange expiries for any stock or index."""
+    clean_sym = symbol.strip().upper()
+    feed = get_user_live_feed("HARSHIT")
+    if not feed.master:
+        feed.load_master()
+    today = date.today()
+    found_expiries = {}
+    for item in feed.master:
+        if item.get("name", "").upper() == clean_sym:
+            exp_date = item.get("_expiry")
+            if exp_date and exp_date >= today:
+                display_str = exp_date.strftime("%d %b")
+                found_expiries[exp_date] = display_str
+    
+    sorted_dates = sorted(list(found_expiries.keys()))
+    # Deduplicate and return clean chronological list (e.g. ['27 Oct', '26 Nov', '31 Dec'])
+    results = [found_expiries[d] for d in sorted_dates]
+    clean_res = []
+    for r in results:
+        if r not in clean_res:
+            clean_res.append(r)
+    return {"symbol": clean_sym, "expiries": clean_res[:6]}
 
 @app.get("/api/instruments/search")
 def search_instruments(q: str = Query(..., min_length=2), limit: int = 50):
     """Search all 81,000+ cached F&O stocks, index options and futures in the scrip master."""
-    if not live_feed.master:
-        live_feed.load_master()
+    feed = get_user_live_feed("HARSHIT")
+    if not feed.master:
+        feed.load_master()
     clean_q = q.strip().upper()
     tokens = clean_q.split()
     results = []

@@ -18,8 +18,9 @@ import {
   ALL_MASTER_INSTRUMENTS
 } from './utils/blackScholes';
 import { FNO_STOCKS_MAP, INDICES_META, getContractKey, isTodayIST } from './utils/fnoStocks';
+import { calculateOrderExpenses } from './utils/chargesEngine';
 import { soundManager } from './utils/audio';
-import { liveConnect, liveQuotes, liveSubscribe, connectBroker, disconnectBroker } from './utils/liveApi';
+import { liveConnect, liveQuotes, liveSubscribe, connectBroker, disconnectBroker, connectLiveWebSocket } from './utils/liveApi';
 import { Header } from './components/Header';
 import { Watchlist } from './components/Watchlist';
 import { MarketDepthModal } from './components/MarketDepthModal';
@@ -33,6 +34,10 @@ import { SmartAPIModal } from './components/SmartAPIModal';
 import { LoginModal } from './components/LoginModal';
 import { ChangeCredentialsModal } from './components/ChangeCredentialsModal';
 import { LicenseModal } from './components/LicenseModal';
+import { StrategyBuilderTab } from './components/Sensibull/StrategyBuilderTab';
+import { StrategyLeg } from './utils/payoffEngine';
+import { PositionGroup } from './components/Sensibull/SensibullPositions';
+import { TrendingUp, Layers, Zap, ClipboardList, Wallet, BarChart3 } from 'lucide-react';
 
 const DEFAULT_CAPITAL = 10000000; // ₹1,00,00,000 (1 Crore INR)
 
@@ -41,20 +46,36 @@ const DEFAULT_SETUPS: SetupItem[] = [];
 
 export default function App() {
   // -------------------------------------------------------------
-  // 1. User ID & Password Security State (Kite-style)
+  // 1. Single User ID & Password Security State
   // -------------------------------------------------------------
   const [username, setUsername] = useState<string>(() => {
-    return localStorage.getItem('tradesmart_username') || 'TRADER1';
+    const saved = localStorage.getItem('tradesmart_username');
+    if (!saved || saved.toUpperCase() === 'TRADER1') return 'HARSHIT';
+    return saved.toUpperCase();
   });
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
+    const saved = localStorage.getItem('tradesmart_username');
+    if (saved && saved.toUpperCase() !== 'HARSHIT') {
+      localStorage.removeItem('tradesmart_authenticated');
+      return false;
+    }
     return localStorage.getItem('tradesmart_authenticated') === '1';
   });
   const [isChangeCredsOpen, setIsChangeCredsOpen] = useState<boolean>(false);
 
   // -------------------------------------------------------------
-  // 1b. Desktop License & DRM State
+  // 1b. Desktop License (Single-User Permanent Unlocked)
   // -------------------------------------------------------------
-  const [license, setLicense] = useState<LicenseInfo | null>(null);
+  const [license, setLicense] = useState<LicenseInfo | null>({
+    machine_id: 'TS-HARSHIT-LIFETIME',
+    is_active: true,
+    status: 'PRO_ACTIVE',
+    plan: 'LIFETIME',
+    expiry_date: 'PERMANENT',
+    days_left: 999999,
+    can_start_trial: false,
+    message: 'TradeSmart Single-User Pro Active (Lifetime Unlocked)'
+  });
   const [isLicenseModalOpen, setIsLicenseModalOpen] = useState<boolean>(false);
 
   const fetchLicenseStatus = async () => {
@@ -63,9 +84,6 @@ export default function App() {
       if (res.ok) {
         const data: LicenseInfo = await res.json();
         setLicense(data);
-        if (!data.is_active) {
-          setIsLicenseModalOpen(true);
-        }
       }
     } catch (e) {
       console.error('License check error:', e);
@@ -130,9 +148,22 @@ export default function App() {
   useEffect(() => { localStorage.removeItem('tradesmart_smartapi_config'); }, []);
 
   // -------------------------------------------------------------
-  // 3. Navigation Tab
+  // 3. Navigation Tab & Sensibull Strategy State
   // -------------------------------------------------------------
-  const [activeTab, setActiveTab] = useState<'positions' | 'orders' | 'funds' | 'ledger' | 'setups'>('positions');
+  const [activeTab, setActiveTab] = useState<'positions' | 'orders' | 'funds' | 'ledger' | 'setups' | 'builder' | 'watchlist'>('positions');
+  const [builderInitialLegs, setBuilderInitialLegs] = useState<StrategyLeg[]>([]);
+  const [customPositionGroups, setCustomPositionGroups] = useState<PositionGroup[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('tradesmart_position_groups') || '[]');
+    } catch {
+      return [];
+    }
+  });
+
+  const handleSaveCustomGroups = (grps: PositionGroup[]) => {
+    setCustomPositionGroups(grps);
+    localStorage.setItem('tradesmart_position_groups', JSON.stringify(grps));
+  };
 
   // -------------------------------------------------------------
   // 4. Market Clock & Simulated Time (Requirements 2 & 3)
@@ -955,6 +986,43 @@ export default function App() {
       ...prevLedger,
     ]);
 
+    // Calculate Brokerage (Flat ₹5 per order) & Exchange Statutory Expenses (STT, Exchange turnover, SEBI, GST, Stamp duty)
+    const orderExpense = calculateOrderExpenses({
+      symbol: orderData.symbol,
+      transactionType: orderData.transactionType,
+      quantity: orderData.quantity,
+      price: fillPrice,
+      product: orderData.product,
+      exchange,
+    });
+
+    if (orderExpense.totalExpenses > 0) {
+      setFunds((prevFunds) => {
+        const nextCash = Math.round((prevFunds.availableCash - orderExpense.totalExpenses) * 100) / 100;
+        const updatedFunds = {
+          ...prevFunds,
+          availableCash: Math.max(0, nextCash),
+        };
+        fundsRef.current = updatedFunds;
+        return updatedFunds;
+      });
+
+      // Record Statutory Charges in Ledger
+      setLedger((prevLedger) => [
+        {
+          id: prevLedger.length + 2,
+          timestamp: nowIso,
+          particulars: `Brokerage & Exchange Taxes [${orderData.strategyTag}]: ${orderData.symbol} (${orderExpense.formattedSummary})`,
+          voucherType: 'CHARGES',
+          debit: orderExpense.totalExpenses,
+          credit: 0,
+          runningBalance: fundsRef.current.availableCash,
+          referenceId: `CHG-${orderId}`,
+        },
+        ...prevLedger,
+      ]);
+    }
+
     soundManager.playOrderSuccess();
   };
 
@@ -1065,27 +1133,36 @@ export default function App() {
       return;
     }
     let cancelled = false;
+
+    const handleSnapshot = (snap: any) => {
+      if (cancelled || !snap || !snap.quotes) return;
+      const withFlash: MarketQuote[] = snap.quotes.map((q: any) => {
+        const prev = prevPricesRef.current[q.symbol];
+        prevPricesRef.current[q.symbol] = q.ltp;
+        const flash: 'up' | 'down' | null = prev === undefined ? null : q.ltp > prev ? 'up' : q.ltp < prev ? 'down' : null;
+        return { ...q, flash };
+      });
+      liveDepthRef.current = snap.depth || {};
+      setLiveAll(withFlash);
+      checkAndTriggerPendingOrders(withFlash);
+      setLiveStatus({
+        connected: snap.connected !== false,
+        broker: snap.broker || 'angelone',
+        error: snap.error || null,
+        marketOpen: Object.values(snap.market_open || {}).some(Boolean),
+        ageSeconds: snap.age_seconds || 0,
+      });
+      applyQuotesToPositions(withFlash);
+    };
+
+    // 1. Connect persistent WebSocket (Sub-200ms real-time ticks without delay)
+    const cleanupWs = connectLiveWebSocket(handleSnapshot);
+
+    // 2. Fallback polling
     const poll = async () => {
       try {
         const snap = await liveQuotes();
-        if (cancelled) return;
-        const withFlash: MarketQuote[] = snap.quotes.map((q) => {
-          const prev = prevPricesRef.current[q.symbol];
-          prevPricesRef.current[q.symbol] = q.ltp;
-          const flash: 'up' | 'down' | null = prev === undefined ? null : q.ltp > prev ? 'up' : q.ltp < prev ? 'down' : null;
-          return { ...q, flash };
-        });
-        liveDepthRef.current = snap.depth || {};
-        setLiveAll(withFlash);
-        checkAndTriggerPendingOrders(withFlash);
-        setLiveStatus({
-          connected: true,
-          broker: snap.broker || 'angelone',
-          error: snap.error,
-          marketOpen: Object.values(snap.market_open || {}).some(Boolean),
-          ageSeconds: snap.age_seconds,
-        });
-        applyQuotesToPositions(withFlash);
+        handleSnapshot(snap);
       } catch (e: any) {
         if (cancelled) return;
         setLiveStatus((st) => ({ ...st, connected: false, error: e?.message || 'Live feed unavailable' }));
@@ -1097,8 +1174,12 @@ export default function App() {
       }
     };
     poll();
-    const id = setInterval(poll, 1500);
-    return () => { cancelled = true; clearInterval(id); };
+    const id = setInterval(poll, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+      cleanupWs();
+    };
   }, [liveEnabled]);
 
   // Keep all active watchlist items, open positions, and pending orders subscribed on the backend
@@ -1182,13 +1263,6 @@ export default function App() {
     stopLoss?: number;
     strategyTag: string;
   }) => {
-    // License Enforcement: Trading is blocked if license is inactive / expired
-    if (license && !license.is_active) {
-      setIsLicenseModalOpen(true);
-      soundManager.playOrderReject();
-      return;
-    }
-
     const nowIso = new Date().toISOString();
     const orderId = `ORD-${Date.now()}`;
     const strippedSymbol = newOrderReq.symbol.replace(/\s+/g, '');
@@ -1683,6 +1757,44 @@ export default function App() {
     } catch {}
   };
 
+  // 15c. Sensibull Strategy Builder Trade Execution
+  const handleExecuteBuilderTrades = (legsToExecute: StrategyLeg[], groupTitle?: string) => {
+    const executedPositionIds: string[] = [];
+
+    legsToExecute.forEach((leg) => {
+      const posId = `${leg.symbol.replace(/\s+/g, '')}_NRML`;
+      executedPositionIds.push(posId);
+
+      handlePlaceOrder({
+        symbol: leg.symbol,
+        transactionType: leg.transactionType,
+        orderType: 'MARKET',
+        product: 'NRML',
+        quantity: leg.quantity,
+        price: leg.price || leg.currentPrice,
+        strategyTag: groupTitle || 'Sensibull Strategy',
+      });
+    });
+
+    if (groupTitle && executedPositionIds.length > 0) {
+      const newGrp: PositionGroup = {
+        id: `GRP-${Date.now()}`,
+        title: groupTitle,
+        positionIds: executedPositionIds,
+      };
+      setCustomPositionGroups((prev) => {
+        const next = [...prev, newGrp];
+        localStorage.setItem('tradesmart_position_groups', JSON.stringify(next));
+        return next;
+      });
+    }
+
+    try {
+      soundManager.play('order_placed');
+    } catch {}
+    setActiveTab('positions');
+  };
+
   // Today's Booked Profit (Realized P&L from trades closed today)
   const todayRealizedPnl = useMemo(() => {
     return positions
@@ -1937,13 +2049,12 @@ export default function App() {
       // Backend offline fallback
     }
 
-    const savedUser = (localStorage.getItem('tradesmart_username') || 'TRADER1').toUpperCase();
-    const savedPass = localStorage.getItem('tradesmart_password') || 'trade123';
-    if (user.toUpperCase() === savedUser && pass === savedPass) {
-      setUsername(user.toUpperCase());
+    // Single-user offline fallback
+    if (user.toUpperCase() === 'HARSHIT' && pass === '@harshit1234') {
+      setUsername('HARSHIT');
       setIsAuthenticated(true);
       localStorage.setItem('tradesmart_authenticated', '1');
-      localStorage.setItem('tradesmart_username', user.toUpperCase());
+      localStorage.setItem('tradesmart_username', 'harshit');
       soundManager.play('order_placed');
       return true;
     }
@@ -2052,25 +2163,27 @@ export default function App() {
       {/* Main Terminal Workspace (Left Watchlist + Right Tabs) */}
       <div className="flex flex-1 overflow-hidden relative">
         
-        {/* Left Watchlist */}
-        <Watchlist
-          quotes={displayedWatchlistQuotes}
-          onOpenOrderModal={(q, side) => setOrderModalData({ quote: q, side })}
-          onOpenDepthModal={(q) => {
-            setSelectedDepthQuote(q);
-            setSelectedDepthData(
-              liveActive
-                ? liveDepthRef.current[q.symbol] || { bids: [], asks: [], totalBuyQty: 0, totalSellQty: 0 }
-                : generateMarketDepth(q.ltp, q.lotSize)
-            );
-          }}
-          onAddToWatchlist={handleAddToWatchlist}
-          onRemoveFromWatchlist={handleRemoveFromWatchlist}
-          allAvailableInstruments={ALL_MASTER_INSTRUMENTS}
-        />
+        {/* Watchlist: on desktop always visible (hidden md:flex); on mobile visible when activeTab === 'watchlist' */}
+        <div className={`h-full ${activeTab === 'watchlist' ? 'flex w-full' : 'hidden md:flex'} md:w-[370px] lg:w-[410px] shrink-0 border-r border-[#e2e8f0]`}>
+          <Watchlist
+            quotes={displayedWatchlistQuotes}
+            onOpenOrderModal={(q, side) => setOrderModalData({ quote: q, side })}
+            onOpenDepthModal={(q) => {
+              setSelectedDepthQuote(q);
+              setSelectedDepthData(
+                liveActive
+                  ? liveDepthRef.current[q.symbol] || { bids: [], asks: [], totalBuyQty: 0, totalSellQty: 0 }
+                  : generateMarketDepth(q.ltp, q.lotSize)
+              );
+            }}
+            onAddToWatchlist={handleAddToWatchlist}
+            onRemoveFromWatchlist={handleRemoveFromWatchlist}
+            allAvailableInstruments={ALL_MASTER_INSTRUMENTS}
+          />
+        </div>
 
-        {/* Right Active Workspace Content */}
-        <main className="flex-1 overflow-hidden flex flex-col bg-white">
+        {/* Right Active Workspace Content: on desktop always visible; on mobile visible when activeTab !== 'watchlist' */}
+        <main className={`flex-1 overflow-hidden flex-col bg-white ${activeTab === 'watchlist' ? 'hidden md:flex' : 'flex'}`}>
           {activeTab === 'positions' && (
             <PositionsTab
               positions={positions}
@@ -2087,7 +2200,24 @@ export default function App() {
               orders={orders}
               availableCash={funds.availableCash}
               usedMargin={funds.usedMargin}
+              onOpenInBuilder={(legs) => {
+                setBuilderInitialLegs(legs);
+                setActiveTab('builder');
+              }}
+              customGroups={customPositionGroups}
+              onSaveCustomGroups={handleSaveCustomGroups}
             />
+          )}
+
+          {activeTab === 'builder' && (
+            <div className="flex-1 overflow-y-auto p-4 bg-slate-50">
+              <StrategyBuilderTab
+                initialLegs={builderInitialLegs}
+                availableQuotes={quotesMap}
+                onExecuteTrades={handleExecuteBuilderTrades}
+                onNavigateToPositions={() => setActiveTab('positions')}
+              />
+            </div>
           )}
 
           {activeTab === 'orders' && (
@@ -2120,6 +2250,83 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {/* Mobile Bottom Navigation Bar (Visible only on mobile devices < 768px) */}
+      <nav className="md:hidden flex items-center justify-around bg-white border-t border-slate-200 py-1.5 px-2 z-30 shrink-0 shadow-lg">
+        <button
+          onClick={() => setActiveTab('watchlist')}
+          className={`flex flex-col items-center justify-center py-1 px-2 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${
+            activeTab === 'watchlist' ? 'text-[#0284c7]' : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <TrendingUp className="w-5 h-5 mb-0.5" />
+          <span>Watchlist</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('positions')}
+          className={`flex flex-col items-center justify-center py-1 px-2 rounded-lg text-[10px] font-bold transition-colors cursor-pointer relative ${
+            activeTab === 'positions' ? 'text-[#0284c7]' : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <div className="relative">
+            <Layers className="w-5 h-5 mb-0.5" />
+            {positions.length > 0 && (
+              <span className="absolute -top-1 -right-2 px-1 text-[8px] font-black rounded-full bg-[#0284c7] text-white">
+                {positions.length}
+              </span>
+            )}
+          </div>
+          <span>Positions</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('builder')}
+          className={`flex flex-col items-center justify-center py-1 px-2 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${
+            activeTab === 'builder' ? 'text-[#0284c7]' : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <Zap className="w-5 h-5 mb-0.5 text-amber-500" />
+          <span>Builder</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('orders')}
+          className={`flex flex-col items-center justify-center py-1 px-2 rounded-lg text-[10px] font-bold transition-colors cursor-pointer relative ${
+            activeTab === 'orders' ? 'text-[#0284c7]' : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <div className="relative">
+            <ClipboardList className="w-5 h-5 mb-0.5" />
+            {openOrdersCount > 0 && (
+              <span className="absolute -top-1 -right-2 px-1 text-[8px] font-black rounded-full bg-emerald-600 text-white">
+                {openOrdersCount}
+              </span>
+            )}
+          </div>
+          <span>Orders</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('funds')}
+          className={`flex flex-col items-center justify-center py-1 px-2 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${
+            activeTab === 'funds' ? 'text-[#0284c7]' : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <Wallet className="w-5 h-5 mb-0.5" />
+          <span>Funds</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('setups')}
+          className={`flex flex-col items-center justify-center py-1 px-2 rounded-lg text-[10px] font-bold transition-colors cursor-pointer ${
+            activeTab === 'setups' ? 'text-[#0284c7]' : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <BarChart3 className="w-5 h-5 mb-0.5" />
+          <span>Analytics</span>
+        </button>
+      </nav>
 
       {/* Market Depth Modal */}
       {selectedDepthQuote && selectedDepthData && (
@@ -2174,24 +2381,13 @@ export default function App() {
         currentUsername={username}
       />
 
-      {/* Change User ID & Password Modal */}
+      {/* Change Password Modal */}
       <ChangeCredentialsModal
         isOpen={isChangeCredsOpen}
         onClose={() => setIsChangeCredsOpen(false)}
         currentUsername={username}
         onUpdateCredentials={handleUpdateCredentials}
       />
-
-      {/* Hardware Machine-Locked License & DRM Modal */}
-      {isLicenseModalOpen && (
-        <LicenseModal
-          license={license}
-          onClose={() => setIsLicenseModalOpen(false)}
-          onActivate={handleActivateLicense}
-          onStartTrial={handleStartTrial}
-          isBlocking={license ? !license.is_active : false}
-        />
-      )}
     </div>
   );
 }

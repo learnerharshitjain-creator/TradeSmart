@@ -10,10 +10,12 @@ interface LoginModalProps {
 export const LoginModal: React.FC<LoginModalProps> = ({
   isOpen,
   onLogin,
-  currentUsername = 'TRADER1',
+  currentUsername = 'harshit',
 }) => {
   const [username, setUsername] = useState<string>(() => {
-    return localStorage.getItem('tradesmart_username') || currentUsername;
+    const saved = localStorage.getItem('tradesmart_username');
+    if (!saved || saved.toUpperCase() === 'TRADER1') return 'harshit';
+    return saved;
   });
   const [password, setPassword] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
@@ -40,10 +42,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     try {
       const ok = await onLogin(username.trim(), password.trim());
       if (!ok) {
-        setError('Invalid User ID or Password. Default: TRADER1 / trade123');
+        setError('Invalid User ID or Password. Only authorized user (harshit) can log in.');
       } else {
         if (rememberMe) {
-          localStorage.setItem('tradesmart_username', username.trim().toUpperCase());
+          localStorage.setItem('tradesmart_username', username.trim().toLowerCase());
         }
       }
     } catch (err: any) {
@@ -69,7 +71,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             Login to Trade<span className="text-[#0284c7]">Smart</span>
           </h2>
           <p className="text-xs text-[#64748b] mt-0.5">
-            Virtual F&O Trading Terminal
+            Single-User Virtual Trading Terminal
           </p>
         </div>
 
@@ -94,11 +96,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 type="text"
                 value={username}
                 onChange={(e) => {
-                  setUsername(e.target.value.toUpperCase());
+                  setUsername(e.target.value);
                   setError('');
                 }}
-                placeholder="e.g. TRADER1"
-                className="w-full pl-9 pr-3 py-2 text-xs uppercase font-medium bg-[#f8fafc] hover:bg-[#f1f5f9] focus:bg-white border border-[#cbd5e1] focus:border-[#0284c7] rounded outline-none transition-colors"
+                placeholder="harshit"
+                className="w-full pl-9 pr-3 py-2 text-xs font-medium bg-[#f8fafc] hover:bg-[#f1f5f9] focus:bg-white border border-[#cbd5e1] focus:border-[#0284c7] rounded outline-none transition-colors"
                 autoFocus
               />
             </div>
@@ -131,7 +133,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             </div>
           </div>
 
-          {/* Remember me & Default hint */}
+          {/* Remember me */}
           <div className="flex items-center justify-between text-xs text-[#64748b]">
             <label className="flex items-center gap-1.5 cursor-pointer">
               <input
@@ -160,18 +162,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             )}
           </button>
 
-          {/* Default Credentials & New Account Info Box */}
-          <div className="p-3 bg-[#f8fafc] border border-[#e2e8f0] rounded text-[11px] text-[#64748b] space-y-1.5">
+          {/* Dedicated Terminal Info Box */}
+          <div className="p-3 bg-[#f8fafc] border border-[#e2e8f0] rounded text-[11px] text-[#64748b] space-y-1">
             <div className="flex items-center gap-1 font-semibold text-[#334155]">
-              <KeyRound className="w-3.5 h-3.5 text-[#0284c7]" />
-              <span>Multi-User Isolated Terminal:</span>
+              <ShieldCheck className="w-3.5 h-3.5 text-[#0284c7]" />
+              <span>Private Dedicated Terminal</span>
             </div>
-            <div className="flex justify-between font-mono text-[10px] text-[#475569] bg-white p-1.5 rounded border border-[#e2e8f0]">
-              <span>Admin: <strong>TRADER1</strong></span>
-              <span>Pass: <strong>trade123</strong></span>
-            </div>
-            <p className="text-[10.5px] text-[#0284c7] font-medium leading-tight">
-              ✨ <strong>Friend / New User?</strong> Type your own User ID & Password to start with your private ₹1.00 Cr virtual capital!
+            <p className="text-[10.5px] text-[#64748b] leading-tight">
+              Single-user terminal configured exclusively for <strong>harshit</strong>.
             </p>
           </div>
         </form>

@@ -26,3 +26,10 @@ trading.db
 tradesmart_license.dat
 scrip_master_cache.json
 
+# Local shortcuts and temporary archives
+*.lnk
+*.url
+*.zip
+Desktop_Shortcuts_and_Tools/
+Cloud_Web_Option_B_Guide.txt
+

@@ -40,9 +40,9 @@ export interface BrokerConfigResponse {
 
 export function getActiveUser(): string {
   try {
-    return localStorage.getItem('tradesmart_username') || 'TRADER1';
+    return localStorage.getItem('tradesmart_username') || 'HARSHIT';
   } catch {
-    return 'TRADER1';
+    return 'HARSHIT';
   }
 }
 
@@ -104,5 +104,55 @@ export async function liveSubscribe(symbols: string[], username?: string): Promi
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ symbols, username: u }),
   }).catch(() => undefined);
+}
+
+// -------------------------------------------------------------
+// Real-Time Persistent WebSocket Stream (Zero-Delay Render Native)
+// -------------------------------------------------------------
+export function connectLiveWebSocket(
+  onUpdate: (snap: LiveSnapshot) => void,
+  username?: string
+): () => void {
+  const u = username || getActiveUser();
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const host = window.location.host;
+  const wsUrl = `${protocol}//${host}/api/live/ws?username=${encodeURIComponent(u)}`;
+
+  let ws: WebSocket | null = null;
+  let isClosedManually = false;
+  let retryTimer: any = null;
+
+  function connect() {
+    if (isClosedManually) return;
+    try {
+      ws = new WebSocket(wsUrl);
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data && data.quotes) {
+            onUpdate(data);
+          }
+        } catch {}
+      };
+      ws.onclose = () => {
+        if (!isClosedManually) {
+          retryTimer = setTimeout(connect, 1500);
+        }
+      };
+      ws.onerror = () => {
+        ws?.close();
+      };
+    } catch {
+      retryTimer = setTimeout(connect, 2000);
+    }
+  }
+
+  connect();
+
+  return () => {
+    isClosedManually = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    if (ws) ws.close();
+  };
 }
 

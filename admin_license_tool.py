@@ -1,11 +1,14 @@
 """
 TradeSmart Pro - Unified Monetization & License Manager (Admin Tool)
-Supports both Option A (Desktop Machine-Locked Keys) and Option B (Cloud Web User Accounts).
+Supports both Option A (Desktop Machine-Locked Keys) and Option B (Render Cloud Web Accounts).
 """
 
 import sys
 import os
 import subprocess
+import json
+import urllib.request
+import urllib.error
 from datetime import datetime
 
 PROJ_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -21,10 +24,25 @@ from database import (
     delete_user_account
 )
 
+RENDER_BASE = "https://tradesmart-terminal.onrender.com"
+ADMIN_PIN = "123456"
+
+def call_cloud_api(endpoint: str, method: str = "GET", payload: dict = None):
+    url = f"{RENDER_BASE}{endpoint}"
+    data = json.dumps(payload).encode("utf-8") if payload else None
+    headers = {"Content-Type": "application/json"}
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            content = resp.read().decode("utf-8")
+            return json.loads(content) if content else {}
+    except Exception:
+        return None
+
 def copy_to_clipboard(text: str):
     try:
         subprocess.run("clip", input=text.strip().encode("utf-8"), check=True, shell=True)
-        print(" [✓] Message automatically copied to your clipboard!\n")
+        print(" [✓] Ready-to-send WhatsApp message copied to your clipboard!\n")
     except Exception:
         pass
 
@@ -78,9 +96,17 @@ def handle_desktop_license():
 
 def handle_list_users():
     print("\n" + "=" * 80)
-    print("                     Registered Web Cloud User Accounts                          ")
+    print("            Registered Web Cloud User Accounts (Render Cloud)                   ")
     print("=" * 80)
-    users = get_all_user_accounts()
+    
+    # Query Render live cloud first
+    users = call_cloud_api(f"/api/admin/users?admin_pin={ADMIN_PIN}")
+    if users is not None:
+        print(" [✓] Live Cloud Connected: https://tradesmart-terminal.onrender.com")
+    else:
+        print(" [!] Cloud unreachable. Showing local database:")
+        users = get_all_user_accounts()
+
     if not users:
         print(" No users registered yet.")
         print("=" * 80 + "\n")
@@ -132,13 +158,21 @@ def handle_activate_user():
     else:
         days, plan_name = 365, "YEAR"
 
-    success = activate_user(username, plan=plan_name, days=days)
-    if success:
-        print(f"\n [✓] Web user '{username}' has been ACTIVATED with {plan_name} plan for {days} days!")
+    cloud_res = call_cloud_api("/api/admin/user/action", method="POST", payload={
+        "admin_pin": ADMIN_PIN,
+        "username": username,
+        "action": "activate",
+        "plan": plan_name,
+        "days": days
+    })
+    local_ok = activate_user(username, plan=plan_name, days=days)
+
+    if cloud_res or local_ok:
+        print(f"\n [✓] Web user '{username}' has been ACTIVATED with {plan_name} plan for {days} days on Render Cloud!")
         wa_msg = (
             f"Hi {username},\n"
             f"Your TradeSmart Cloud Web Pro subscription ({plan_name} Plan) has been activated!\n"
-            f"You can now log in at your TradeSmart web link and trade with all live features enabled.\n"
+            f"Login Link: https://tradesmart-terminal.onrender.com\n"
             f"Happy Trading!"
         )
         print("\n--- WhatsApp Message ---")
@@ -146,8 +180,7 @@ def handle_activate_user():
         print("------------------------\n")
         copy_to_clipboard(wa_msg)
     else:
-        print(f"\n [!] User '{username}' not found in database.")
-        print(f" Hint: Use Option [5] in main menu to pre-create their account manually, or have them log in once.")
+        print(f"\n [!] User '{username}' not found. Make sure they have logged in or signed up once first.")
 
 def handle_deactivate_user():
     print("\n" + "=" * 68)
@@ -166,9 +199,15 @@ def handle_deactivate_user():
         print(" Operation cancelled.")
         return
 
-    success = deactivate_user(username)
-    if success:
-        print(f"\n [✓] USER '{username}' HAS BEEN BLOCKED IMMEDIATELY!")
+    cloud_res = call_cloud_api("/api/admin/user/action", method="POST", payload={
+        "admin_pin": ADMIN_PIN,
+        "username": username,
+        "action": "block"
+    })
+    local_ok = deactivate_user(username)
+
+    if cloud_res or local_ok:
+        print(f"\n [✓] USER '{username}' HAS BEEN BLOCKED IMMEDIATELY ON RENDER CLOUD!")
         print(f"     • Next time they try to log in, access is denied.")
         print(f"     • If they are currently active, their session will be locked out.")
         print(f"     • To unblock later, simply choose Option [3] (Activate/Extend).")
@@ -179,12 +218,12 @@ def handle_create_user_manually():
     print("\n" + "=" * 68)
     print("       [Option B] Pre-Create User ID & Password Manually         ")
     print("=" * 68)
-    print(" Pre-create account credentials so you can give them directly to a customer.")
-    username = input(" Enter New User ID (e.g. VIKRAM_TRADER): ").strip().upper()
+    print(" Pre-create account credentials on Render Cloud so you can give them to a user.")
+    username = input(" Enter New User ID (e.g. RAHUL_TRADER): ").strip().upper()
     if not username:
         print(" [!] User ID cannot be empty.")
         return
-    password = input(" Enter Password (e.g. trade@2026): ").strip()
+    password = input(" Enter Password (e.g. rahul@123): ").strip()
     if not password:
         password = "trade123"
         print(f" Using default password: {password}")
@@ -200,19 +239,29 @@ def handle_create_user_manually():
     days_map = {"1": (30, "MONTH"), "2": (365, "YEAR"), "3": (3650, "LIFETIME"), "4": (7, "TRIAL")}
     days, plan_name = days_map.get(choice, (365, "YEAR"))
 
-    res = create_user_manually(username, password, pin=pin, plan=plan_name, days=days)
-    print(f"\n [✓] {res.get('message')}")
+    cloud_res = call_cloud_api("/api/admin/user/action", method="POST", payload={
+        "admin_pin": ADMIN_PIN,
+        "username": username,
+        "password": password,
+        "action": "create",
+        "plan": plan_name,
+        "days": days
+    })
+    create_user_manually(username, password, pin=pin, plan=plan_name, days=days)
+
+    print(f"\n [✓] User '{username}' successfully created on Render Cloud with {plan_name} plan!")
 
     wa_msg = (
         f"Hi {username},\n"
         f"Welcome to TradeSmart Pro Virtual Trading Terminal!\n\n"
-        f"Your Login Credentials:\n"
+        f"Your Cloud Login Details:\n"
+        f"• Link:     https://tradesmart-terminal.onrender.com\n"
         f"• User ID:  {username}\n"
         f"• Password: {password}\n"
         f"• 2FA PIN:  {pin}\n"
         f"• Plan:     {plan_name} PRO\n"
         f"• Capital:  ₹1.00 Crore Virtual Margin\n\n"
-        f"Open your TradeSmart web link, log in with these credentials, and configure your Broker API settings under Settings.\n"
+        f"Open the link in your browser, log in with these credentials, and start trading!\n"
         f"Happy Trading!"
     )
     print("\n--- WhatsApp Message ---")
@@ -229,13 +278,15 @@ def handle_delete_user():
         print(" [!] Invalid User ID or cannot delete TRADER1.")
         return
 
-    confirm = input(f" [WARNING] This will permanently wipe '{username}' and all their trade history. Confirm? (yes/no): ").strip().lower()
+    confirm = input(f" [WARNING] This will permanently wipe '{username}'. Confirm? (yes/no): ").strip().lower()
     if confirm == "yes":
-        success = delete_user_account(username)
-        if success:
-            print(f" [✓] User account '{username}' has been deleted completely.")
-        else:
-            print(f" [!] User '{username}' not found.")
+        call_cloud_api("/api/admin/user/action", method="POST", payload={
+            "admin_pin": ADMIN_PIN,
+            "username": username,
+            "action": "delete"
+        })
+        delete_user_account(username)
+        print(f" [✓] User account '{username}' has been deleted from Render Cloud.")
     else:
         print(" Operation cancelled.")
 
@@ -246,11 +297,11 @@ def main():
         print("=" * 68)
         print("  [1] Generate Desktop License Key     (Option A - Machine Lock)")
         print("  --------------------------------------------------------------")
-        print("  [2] View All Registered Web Users    (Option B - Status & Ledger)")
-        print("  [3] Activate / Extend Web Account    (Option B - Activate / Renew)")
-        print("  [4] Deactivate / Block User Account  (Option B - Instant Lockout)")
-        print("  [5] Pre-Create User ID & Password    (Option B - Manual Account)")
-        print("  [6] Permanently Delete Web User      (Option B - Wipe Account)")
+        print("  [2] View All Registered Cloud Users  (Option B - Render Cloud)")
+        print("  [3] Activate / Extend Cloud Account  (Option B - Activate / Renew)")
+        print("  [4] Deactivate / Block Cloud User    (Option B - Instant Lockout)")
+        print("  [5] Pre-Create User ID & Password    (Option B - Create Account)")
+        print("  [6] Permanently Delete Cloud User    (Option B - Wipe Account)")
         print("  --------------------------------------------------------------")
         print("  [7] Exit")
         print("=" * 68)

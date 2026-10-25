@@ -84,8 +84,8 @@ def _implied_vol(price: float, spot: float, strike: float, t: float, opt: str) -
 class LiveFeed:
     master: List[Dict[str, Any]] = []
 
-    def __init__(self, username: str = "TRADER1") -> None:
-        self.username = (username or "TRADER1").strip().upper()
+    def __init__(self, username: str = "HARSHIT") -> None:
+        self.username = (username or "HARSHIT").strip().upper()
         self.lock = threading.Lock()
         self.broker = "angelone"
         self.smart = None
@@ -123,7 +123,7 @@ class LiveFeed:
             mpin = db_cfg.get("angel_mpin", "")
             totp = db_cfg.get("angel_totp_secret", "")
 
-            if self.username == "TRADER1":
+            if self.username == "HARSHIT":
                 api_key = api_key or os.getenv("ANGEL_API_KEY", "")
                 client_id = client_id or os.getenv("ANGEL_CLIENT_ID", "")
                 mpin = mpin or os.getenv("ANGEL_MPIN", "")
@@ -147,7 +147,7 @@ class LiveFeed:
             access_token = db_cfg.get("fyers_access_token", "")
             secret_key = db_cfg.get("fyers_secret_key", "")
 
-            if self.username == "TRADER1":
+            if self.username == "HARSHIT":
                 app_id = app_id or os.getenv("FYERS_APP_ID", "")
                 access_token = access_token or os.getenv("FYERS_ACCESS_TOKEN", "")
                 secret_key = secret_key or os.getenv("FYERS_SECRET_KEY", "")
@@ -738,8 +738,8 @@ class LiveFeed:
 _user_feeds: Dict[str, LiveFeed] = {}
 _feeds_lock = threading.Lock()
 
-def get_user_live_feed(username: str = "TRADER1") -> LiveFeed:
-    u = (username or "TRADER1").strip().upper()
+def get_user_live_feed(username: str = "HARSHIT") -> LiveFeed:
+    u = (username or "HARSHIT").strip().upper()
     with _feeds_lock:
         if u not in _user_feeds:
             feed = LiveFeed(username=u)
@@ -751,5 +751,5 @@ def get_user_live_feed(username: str = "TRADER1") -> LiveFeed:
         return _user_feeds[u]
 
 # Primary singleton for default access
-live_feed = get_user_live_feed("TRADER1")
+live_feed = get_user_live_feed("HARSHIT")
 

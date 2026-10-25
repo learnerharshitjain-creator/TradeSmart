@@ -45,6 +45,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
   // Edit Capital Modal state
   const [editingCapitalSetup, setEditingCapitalSetup] = useState<{ id: string; name: string; capital: number } | null>(null);
   const [editCapitalInput, setEditCapitalInput] = useState<string>('');
+  const [selectedSetupFilter, setSelectedSetupFilter] = useState<string>('ALL');
 
   // Compute live performance and margin deployed per setup
   const computedSetups = useMemo(() => {
@@ -279,19 +280,38 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
 
       {/* Setup Capital & Performance Master Table */}
       <div className="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-2xs">
-        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <PieChart className="w-4 h-4 text-[#0284c7]" />
             <span className="font-bold text-xs text-slate-800 uppercase tracking-wider">
               Strategy Capital, Margin Utilization & Complete Metrics
             </span>
           </div>
-          <span className="text-xs font-semibold text-slate-500">
-            {computedSetups.length} Registered Setups (No Deletion Permitted)
-          </span>
+
+          <div className="flex items-center gap-3">
+            {/* Setup Selector / Drag-down Filter */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold text-slate-500">Select Strategy:</span>
+              <select
+                value={selectedSetupFilter}
+                onChange={(e) => setSelectedSetupFilter(e.target.value)}
+                className="bg-white border border-slate-300 text-slate-800 text-xs font-bold rounded-lg px-2.5 py-1 outline-none cursor-pointer hover:border-slate-400 shadow-2xs"
+              >
+                <option value="ALL">All Setups ({computedSetups.length})</option>
+                {computedSetups.map(s => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+            </div>
+
+            <span className="text-xs font-semibold text-slate-500 hidden md:inline">
+              ({computedSetups.length} Registered Setups)
+            </span>
+          </div>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* Scrollable / Drag-down Container with max height so no rows get clipped */}
+        <div className="overflow-x-auto overflow-y-auto max-h-[380px]">
           {computedSetups.length === 0 ? (
             <div className="p-12 text-center text-xs text-slate-500">
               <Layers className="w-8 h-8 text-slate-300 mx-auto mb-2" />
@@ -300,8 +320,8 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
             </div>
           ) : (
             <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-100/70 text-slate-600 font-semibold border-b border-slate-200 text-[11px]">
+              <thead className="sticky top-0 z-10">
+                <tr className="bg-slate-100 text-slate-600 font-semibold border-b border-slate-200 text-[11px] shadow-2xs">
                   <th className="py-3 px-4">Setup Name</th>
                   <th className="py-3 px-3 text-right">Defined Capital</th>
                   <th className="py-3 px-3 text-right">Deployed Margin</th>
@@ -317,7 +337,10 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {computedSetups.map((s) => {
+                {(selectedSetupFilter === 'ALL'
+                  ? computedSetups
+                  : computedSetups.filter(s => s.id === selectedSetupFilter)
+                ).map((s) => {
                   const isProfit = s.totalPnl >= 0;
                   return (
                     <tr key={s.id} className="hover:bg-slate-50/80 transition-colors">

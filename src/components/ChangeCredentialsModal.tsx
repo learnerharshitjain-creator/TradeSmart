@@ -113,7 +113,7 @@ export const ChangeCredentialsModal: React.FC<ChangeCredentialsModalProps> = ({
                 type="text"
                 value={newUsername}
                 onChange={(e) => setNewUsername(e.target.value.toUpperCase())}
-                placeholder="e.g. TRADER1"
+                placeholder="harshit"
                 className="w-full pl-9 pr-3 py-2 text-xs uppercase font-medium bg-[#f8fafc] border border-[#cbd5e1] focus:border-[#0284c7] rounded outline-none"
               />
             </div>

@@ -1,13 +1,13 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { MarketQuote, LicenseInfo } from '../types/trading';
-import { Volume2, VolumeX, Lock, Activity, BarChart3, Clock, FastForward, User, KeyRound, Trash2, LogOut, ChevronDown, ShieldCheck, Sparkles } from 'lucide-react';
+import { Volume2, VolumeX, Lock, Activity, BarChart3, Clock, FastForward, User, KeyRound, Trash2, LogOut, ChevronDown, ShieldCheck, Sparkles, Layers } from 'lucide-react';
 
 interface HeaderProps {
   niftyQuote?: MarketQuote;
   bankNiftyQuote?: MarketQuote;
   sensexQuote?: MarketQuote;
-  activeTab: 'positions' | 'orders' | 'funds' | 'ledger' | 'setups';
-  setActiveTab: (tab: 'positions' | 'orders' | 'funds' | 'ledger' | 'setups') => void;
+  activeTab: 'positions' | 'orders' | 'funds' | 'ledger' | 'setups' | 'builder' | 'watchlist';
+  setActiveTab: (tab: 'positions' | 'orders' | 'funds' | 'ledger' | 'setups' | 'builder' | 'watchlist') => void;
   openOrdersCount: number;
   openPositionsCount: number;
   availableCash: number;
@@ -47,7 +47,7 @@ export const Header: React.FC<HeaderProps> = ({
   isAfter310,
   isAfter315,
   onSimulateTimeJump,
-  username = 'TRADER1',
+  username = 'HARSHIT',
   onOpenChangeCredentials,
   onClearAllData,
   license,
@@ -124,8 +124,8 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Center: Main Navigation Tabs + Highlighted Netlify Button */}
-        <nav className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto scrollbar-none py-1">
+        {/* Center: Main Navigation Tabs (Desktop & Tablet) */}
+        <nav className="hidden md:flex items-center gap-1 sm:gap-1.5 overflow-x-auto scrollbar-none py-1">
           <button
             onClick={() => setActiveTab('positions')}
             className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
@@ -140,6 +140,18 @@ export const Header: React.FC<HeaderProps> = ({
                 {openPositionsCount}
               </span>
             )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('builder')}
+            className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              activeTab === 'builder'
+                ? 'text-[#0284c7] font-extrabold bg-[#e0f2fe]'
+                : 'text-[#64748b] hover:text-[#0f172a]'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5 text-[#0284c7]" />
+            <span>Strategy Builder</span>
           </button>
 
           <button
@@ -198,7 +210,7 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           
           {/* Real Exchange Clock */}
-          <div className="flex items-center gap-1.5 px-2.5 py-1 bg-[#f8fafc] border border-[#cbd5e1] rounded text-xs">
+          <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 bg-[#f8fafc] border border-[#cbd5e1] rounded text-xs">
             <Clock className="w-3.5 h-3.5 text-[#16a34a]" />
             <span className="tabular-nums font-semibold text-[#0f172a] text-[11px]">
               {simulatedTimeStr}
@@ -209,37 +221,22 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             onClick={onOpenSmartAPI}
             title="Configure Broker API (Angel One / Fyers)"
-            className="flex items-center gap-1.5 px-2.5 py-1 text-xs bg-[#f8fafc] hover:bg-[#f1f5f9] border border-[#cbd5e1] rounded transition-colors cursor-pointer"
+            className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1 text-xs bg-[#f8fafc] hover:bg-[#f1f5f9] border border-[#cbd5e1] rounded transition-colors cursor-pointer"
           >
             <span className={`w-2 h-2 rounded-full ${smartApiConnected ? 'bg-[#16a34a] animate-pulse' : 'bg-[#eab308]'}`} />
-            <span className="text-[11px] font-bold text-[#0f172a]">
+            <span className="text-[11px] font-bold text-[#0f172a] hidden sm:inline">
               {smartApiConnected ? 'Angel One · Live' : 'Broker API'}
             </span>
-          </button>
-
-          {/* License Status Badge */}
-          <button
-            onClick={onOpenLicense}
-            title={license?.is_active ? `TradeSmart Pro Active (${license?.days_left}d remaining)` : 'Activate TradeSmart Pro'}
-            className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded transition-colors cursor-pointer border ${
-              license?.is_active
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
-                : 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100 animate-pulse'
-            }`}
-          >
-            <KeyRound className="w-3.5 h-3.5" />
-            <span className="text-[11px] font-bold">
-              {license?.is_active
-                ? (license.plan === 'TRIAL' ? `Trial: ${license.days_left}d` : 'Pro Active')
-                : 'Activate Pro'}
+            <span className="text-[11px] font-bold text-[#0f172a] sm:hidden">
+              {smartApiConnected ? 'Live' : 'API'}
             </span>
           </button>
 
-          {/* Sound Toggle */}
+          {/* Sound Toggle (Tablet & Desktop) */}
           <button
             onClick={toggleSound}
             title={soundEnabled ? 'Order sound active' : 'Sound muted'}
-            className="p-1.5 text-[#64748b] hover:text-[#0f172a] hover:bg-[#f1f5f9] rounded transition-colors"
+            className="hidden sm:flex p-1.5 text-[#64748b] hover:text-[#0f172a] hover:bg-[#f1f5f9] rounded transition-colors"
           >
             {soundEnabled ? (
               <Volume2 className="w-4 h-4 text-[#0284c7]" />
@@ -287,18 +284,7 @@ export const Header: React.FC<HeaderProps> = ({
                   className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[#334155] hover:bg-[#f8fafc] transition-colors text-left cursor-pointer"
                 >
                   <KeyRound className="w-4 h-4 text-[#0284c7]" />
-                  <span>Change ID & Password</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    setIsProfileOpen(false);
-                    onOpenLicense?.();
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-[#334155] hover:bg-[#f8fafc] transition-colors text-left cursor-pointer"
-                >
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  <span>License & Activation</span>
+                  <span>Change Password</span>
                 </button>
 
                 <div className="border-t border-[#f1f5f9] my-1" />
