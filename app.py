@@ -30,7 +30,7 @@ except ImportError:
 from fastapi import FastAPI, HTTPException, BackgroundTasks, Depends, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
+from fastapi.responses import StreamingResponse, JSONResponse, FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from database import (
@@ -43,6 +43,14 @@ from database import (
     get_broker_config,
     save_broker_config,
     verify_user_credentials,
+    get_algo_configs,
+    get_algo_config,
+    upsert_algo_config,
+    get_algo_logs,
+    get_trade_journal,
+    export_full_backup,
+    import_full_backup,
+    restore_snapshot_from_postgres_if_empty,
     verify_or_create_user,
     update_user_credentials,
     get_user_profile,
@@ -82,10 +90,20 @@ async def market_ticker_loop():
             print(f"[Ticker Error] {e}")
         await asyncio.sleep(1.0)
 
+from live_feed import live_feed, get_user_live_feed
+from algo_engine import AlgoManager, SETUP_1_ID
+
+algo_manager: Optional[AlgoManager] = None
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Initialize DB on startup
+    # Initialize DB on startup & restore from Postgres cloud backup if configured
     init_db()
+    restore_snapshot_from_postgres_if_empty()
+    # Initialize & start Algo Manager
+    global algo_manager
+    algo_manager = AlgoManager(get_user_live_feed)
+    algo_manager.start_background_loop()
     # Start background ticker
     global tick_task
     tick_task = asyncio.create_task(market_ticker_loop())
@@ -287,7 +305,7 @@ class SubscribeRequest(BaseModel):
 
 class BrokerConfigRequest(BaseModel):
     username: Optional[str] = "HARSHIT"
-    broker: str = Field(default="angelone", description="angelone or fyers")
+    broker: str = Field(default="angelone", description="angelone, fyers, or zerodha")
     angel_api_key: Optional[str] = ""
     angel_client_id: Optional[str] = ""
     angel_mpin: Optional[str] = ""
@@ -295,11 +313,14 @@ class BrokerConfigRequest(BaseModel):
     fyers_app_id: Optional[str] = ""
     fyers_access_token: Optional[str] = ""
     fyers_secret_key: Optional[str] = ""
+    zerodha_api_key: Optional[str] = ""
+    zerodha_api_secret: Optional[str] = ""
+    zerodha_access_token: Optional[str] = ""
     set_active: Optional[bool] = True
 
 class BrokerConnectRequest(BaseModel):
     username: Optional[str] = "HARSHIT"
-    broker: Optional[str] = Field(default=None, description="angelone or fyers")
+    broker: Optional[str] = Field(default=None, description="angelone, fyers, or zerodha")
     angel_api_key: Optional[str] = None
     angel_client_id: Optional[str] = None
     angel_mpin: Optional[str] = None
@@ -307,6 +328,9 @@ class BrokerConnectRequest(BaseModel):
     fyers_app_id: Optional[str] = None
     fyers_access_token: Optional[str] = None
     fyers_secret_key: Optional[str] = None
+    zerodha_api_key: Optional[str] = None
+    zerodha_api_secret: Optional[str] = None
+    zerodha_access_token: Optional[str] = None
 
 @app.get("/api/broker/config")
 @app.get("/api/broker/config/")
@@ -316,6 +340,8 @@ def get_broker_credentials(username: Optional[str] = Query("HARSHIT")):
     angel_key = cfg.get("angel_api_key", "")
     angel_totp = cfg.get("angel_totp_secret", "")
     fyers_token = cfg.get("fyers_access_token", "")
+    zerodha_key = cfg.get("zerodha_api_key", "")
+    zerodha_token = cfg.get("zerodha_access_token", "")
 
     return {
         "username": u,
@@ -339,6 +365,16 @@ def get_broker_credentials(username: Optional[str] = Query("HARSHIT")):
             "has_app_id": bool(cfg.get("fyers_app_id")),
             "has_access_token": bool(fyers_token),
             "has_secret_key": bool(cfg.get("fyers_secret_key")),
+        },
+        "zerodha": {
+            "api_key": zerodha_key,
+            "masked_api_key": zerodha_key[:4] + "****" + zerodha_key[-4:] if len(zerodha_key) > 8 else ("****" if zerodha_key else ""),
+            "api_secret": cfg.get("zerodha_api_secret", ""),
+            "access_token": zerodha_token,
+            "token_date": cfg.get("zerodha_token_date", ""),
+            "has_api_key": bool(zerodha_key),
+            "has_api_secret": bool(cfg.get("zerodha_api_secret")),
+            "has_access_token": bool(zerodha_token),
         }
     }
 
@@ -346,16 +382,19 @@ def get_broker_credentials(username: Optional[str] = Query("HARSHIT")):
 @app.post("/api/broker/config/")
 def save_broker_credentials(req: BrokerConfigRequest):
     u = "HARSHIT"
-    saved = save_broker_config(
+    save_broker_config(
         username=u,
         active_broker=req.broker if req.set_active else None,
-        angel_api_key=req.angel_api_key,
-        angel_client_id=req.angel_client_id,
-        angel_mpin=req.angel_mpin,
-        angel_totp_secret=req.angel_totp_secret,
-        fyers_app_id=req.fyers_app_id,
-        fyers_access_token=req.fyers_access_token,
-        fyers_secret_key=req.fyers_secret_key,
+        angel_api_key=req.angel_api_key or None,
+        angel_client_id=req.angel_client_id or None,
+        angel_mpin=req.angel_mpin or None,
+        angel_totp_secret=req.angel_totp_secret or None,
+        fyers_app_id=req.fyers_app_id or None,
+        fyers_access_token=req.fyers_access_token or None,
+        fyers_secret_key=req.fyers_secret_key or None,
+        zerodha_api_key=req.zerodha_api_key or None,
+        zerodha_api_secret=req.zerodha_api_secret or None,
+        zerodha_access_token=req.zerodha_access_token or None,
         is_active=1
     )
     return {"status": "success", "message": f"{req.broker} credentials saved for {u}."}
@@ -366,7 +405,8 @@ async def connect_broker_feed(req: BrokerConnectRequest):
     u = "HARSHIT"
     b = req.broker or "angelone"
     if any([req.angel_api_key, req.angel_client_id, req.angel_mpin, req.angel_totp_secret,
-            req.fyers_app_id, req.fyers_access_token, req.fyers_secret_key]):
+            req.fyers_app_id, req.fyers_access_token, req.fyers_secret_key,
+            req.zerodha_api_key, req.zerodha_api_secret, req.zerodha_access_token]):
         save_broker_config(
             username=u,
             active_broker=b,
@@ -377,6 +417,9 @@ async def connect_broker_feed(req: BrokerConnectRequest):
             fyers_app_id=req.fyers_app_id,
             fyers_access_token=req.fyers_access_token,
             fyers_secret_key=req.fyers_secret_key,
+            zerodha_api_key=req.zerodha_api_key,
+            zerodha_api_secret=req.zerodha_api_secret,
+            zerodha_access_token=req.zerodha_access_token,
             is_active=1
         )
     else:
@@ -395,6 +438,70 @@ async def connect_broker_feed(req: BrokerConnectRequest):
         "instruments": len(feed.master) or 78618,
         "active_universe": len(feed.universe)
     }
+
+@app.get("/api/broker/zerodha/login-url")
+def zerodha_login_url():
+    cfg = get_broker_config("HARSHIT")
+    api_key = cfg.get("zerodha_api_key") or os.getenv("ZERODHA_API_KEY", "")
+    if not api_key:
+        raise HTTPException(status_code=400, detail="Please save Zerodha API Key first.")
+    from kiteconnect import KiteConnect
+    kite = KiteConnect(api_key=api_key)
+    return {"login_url": kite.login_url()}
+
+@app.get("/api/broker/zerodha/callback")
+async def zerodha_oauth_callback(request_token: str = Query(...)):
+    cfg = get_broker_config("HARSHIT")
+    api_key = cfg.get("zerodha_api_key") or os.getenv("ZERODHA_API_KEY", "")
+    api_secret = cfg.get("zerodha_api_secret") or os.getenv("ZERODHA_API_SECRET", "")
+    if not api_key or not api_secret:
+        raise HTTPException(status_code=400, detail="Zerodha API Key or API Secret missing.")
+    from kiteconnect import KiteConnect
+    kite = KiteConnect(api_key=api_key)
+    session_data = await asyncio.to_thread(kite.generate_session, request_token, api_secret)
+    access_token = session_data["access_token"]
+    today_str = date.today().isoformat()
+    save_broker_config(
+        username="HARSHIT",
+        active_broker="zerodha",
+        zerodha_access_token=access_token,
+        zerodha_token_date=today_str,
+        is_active=1
+    )
+    feed = get_user_live_feed("HARSHIT")
+    try:
+        await asyncio.to_thread(feed.connect, "zerodha")
+    except Exception as e:
+        print(f"[KITE CALLBACK] Connect warning: {e}")
+    return RedirectResponse(url="/?zerodha=connected")
+
+@app.post("/api/broker/zerodha/exchange-token")
+async def zerodha_exchange_token(payload: Dict[str, str]):
+    req_tok = (payload.get("request_token") or "").strip()
+    if not req_tok:
+        raise HTTPException(status_code=400, detail="request_token is required")
+    cfg = get_broker_config("HARSHIT")
+    api_key = payload.get("api_key") or cfg.get("zerodha_api_key") or os.getenv("ZERODHA_API_KEY", "")
+    api_secret = payload.get("api_secret") or cfg.get("zerodha_api_secret") or os.getenv("ZERODHA_API_SECRET", "")
+    if not api_key or not api_secret:
+        raise HTTPException(status_code=400, detail="Zerodha API Key and API Secret are required.")
+    from kiteconnect import KiteConnect
+    kite = KiteConnect(api_key=api_key)
+    session_data = await asyncio.to_thread(kite.generate_session, req_tok, api_secret)
+    access_token = session_data["access_token"]
+    today_str = date.today().isoformat()
+    save_broker_config(
+        username="HARSHIT",
+        active_broker="zerodha",
+        zerodha_api_key=api_key,
+        zerodha_api_secret=api_secret,
+        zerodha_access_token=access_token,
+        zerodha_token_date=today_str,
+        is_active=1
+    )
+    feed = get_user_live_feed("HARSHIT")
+    await asyncio.to_thread(feed.connect, "zerodha")
+    return {"status": "connected", "broker": "zerodha", "token_date": today_str}
 
 @app.post("/api/broker/disconnect")
 @app.post("/api/broker/disconnect/")
@@ -1043,6 +1150,135 @@ def save_smartapi_config(req: SmartAPIConfigRequest):
         "status": "success",
         "message": "SmartAPI credentials saved. Live stream fallback ready."
     }
+
+# -------------------------------------------------------------
+# Health, Algo Manager, Trade Journal & Backup Endpoints
+# -------------------------------------------------------------
+@app.get("/api/health")
+def health_check():
+    return {
+        "status": "ok",
+        "time_utc": datetime.utcnow().isoformat(),
+        "feed_connected": live_feed.connected,
+        "broker": live_feed.broker,
+        "algo_active": any(a.get("enabled") for a in get_algo_configs()),
+    }
+
+@app.get("/api/algo/list")
+def list_algos():
+    return {"setups": get_algo_configs()}
+
+@app.post("/api/algo/{setup_id}/start")
+def start_algo(setup_id: str):
+    if not algo_manager:
+        raise HTTPException(status_code=503, detail="Algo manager not initialized")
+    try:
+        return {"status": "started", "setup": algo_manager.start_setup(setup_id)}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+@app.post("/api/algo/{setup_id}/stop")
+def stop_algo(setup_id: str):
+    if not algo_manager:
+        raise HTTPException(status_code=503, detail="Algo manager not initialized")
+    try:
+        return {"status": "stopped", "setup": algo_manager.stop_setup(setup_id)}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+@app.post("/api/algo/{setup_id}/squareoff")
+def squareoff_algo(setup_id: str):
+    if not algo_manager:
+        raise HTTPException(status_code=503, detail="Algo manager not initialized")
+    try:
+        return {"status": "squared_off", "setup": algo_manager.square_off_setup(setup_id)}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+@app.post("/api/algo/{setup_id}/config")
+def update_algo_cfg(setup_id: str, new_cfg: Dict[str, Any]):
+    existing = get_algo_config(setup_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Setup not found")
+    merged = {**(existing.get("config") or {}), **new_cfg}
+    updated = upsert_algo_config(
+        setup_id=setup_id,
+        name=existing["name"],
+        config=merged,
+        last_signal="Configuration updated",
+    )
+    return {"status": "updated", "setup": updated}
+
+@app.get("/api/algo/logs")
+def fetch_algo_logs(setup_id: Optional[str] = Query(None), limit: int = Query(150)):
+    return {"logs": get_algo_logs(setup_id=setup_id, limit=limit)}
+
+@app.get("/api/trades")
+def fetch_trade_journal(setup_id: Optional[str] = Query(None), limit: int = Query(500)):
+    return {"trades": get_trade_journal(setup_id=setup_id, limit=limit)}
+
+@app.get("/api/trades/csv")
+def export_trades_csv(setup_id: Optional[str] = Query(None)):
+    rows = get_trade_journal(setup_id=setup_id, limit=5000)
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "Trade ID", "Setup", "Symbol", "Exchange", "Side", "Qty", "Lots",
+        "Entry Price", "Exit Price", "Initial SL", "Final SL", "Target Price",
+        "Entry Time", "Exit Time", "Entry Reason", "Exit Reason",
+        "Gross PnL", "Charges", "Net PnL", "Status"
+    ])
+    for r in rows:
+        writer.writerow([
+            r.get("id"), r.get("setup_name"), r.get("symbol"), r.get("exchange"),
+            r.get("side"), r.get("qty"), r.get("lots"),
+            r.get("entry_price"), r.get("exit_price"), r.get("initial_sl"),
+            r.get("final_sl"), r.get("target_price"),
+            r.get("entry_time"), r.get("exit_time"), r.get("entry_reason"),
+            r.get("exit_reason"), r.get("gross_pnl"), r.get("charges"),
+            r.get("net_pnl"), r.get("status")
+        ])
+    output.seek(0)
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=TradeSmart_Trade_Journal.csv"}
+    )
+
+@app.get("/api/orders/csv")
+def export_orders_csv():
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT * FROM orders ORDER BY placed_at DESC LIMIT 5000")
+    rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["Order ID", "Symbol", "Exchange", "Side", "Type", "Product", "Qty", "Price", "Avg Price", "Status", "Setup", "Message", "Placed At"])
+    for r in rows:
+        writer.writerow([
+            r.get("id"), r.get("symbol"), r.get("exchange"), r.get("transaction_type"),
+            r.get("order_type"), r.get("product"), r.get("quantity"), r.get("price"),
+            r.get("average_price"), r.get("status"), r.get("strategy_tag"),
+            r.get("status_message"), r.get("placed_at")
+        ])
+    output.seek(0)
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=TradeSmart_Orders.csv"}
+    )
+
+@app.get("/api/backup/export")
+def api_export_backup():
+    return JSONResponse(content=export_full_backup())
+
+@app.post("/api/backup/import")
+def api_import_backup(payload: Dict[str, Any]):
+    ok = import_full_backup(payload)
+    if not ok:
+        raise HTTPException(status_code=400, detail="Invalid backup payload")
+    return {"status": "restored"}
 
 # -------------------------------------------------------------
 # Static Web Frontend (Vite SPA Production Build)

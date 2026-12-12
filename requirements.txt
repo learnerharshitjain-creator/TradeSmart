@@ -9,3 +9,5 @@ smartapi-python>=1.4.0
 python-dotenv>=1.0.0
 logzero>=1.7.0
 websocket-client>=1.7.0
+kiteconnect>=5.0.1
+psycopg2-binary>=2.9.9

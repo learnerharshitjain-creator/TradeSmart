@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { OrderItem } from '../types/trading';
-import { CheckCircle2, XCircle, Clock, Ban, Filter, AlertCircle, Edit3, X, ShieldAlert, Target } from 'lucide-react';
+import { CheckCircle2, XCircle, Clock, Ban, Filter, AlertCircle, Edit3, X, ShieldAlert, Target, Download } from 'lucide-react';
 
 interface OrdersTabProps {
   orders: OrderItem[];
@@ -69,6 +69,14 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({ orders, onCancelOrder, onM
             </button>
           ))}
         </div>
+        <a
+          href="/api/orders/csv"
+          download="TradeSmart_Orders.csv"
+          className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold bg-white border border-[#cbd5e1] text-[#334155] hover:bg-[#f1f5f9] rounded cursor-pointer"
+        >
+          <Download className="w-3.5 h-3.5 text-[#0284c7]" />
+          Download CSV
+        </a>
       </div>
 
       {/* Orders Table */}

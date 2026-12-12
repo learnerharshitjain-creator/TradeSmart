@@ -35,6 +35,7 @@ import { LoginModal } from './components/LoginModal';
 import { ChangeCredentialsModal } from './components/ChangeCredentialsModal';
 import { LicenseModal } from './components/LicenseModal';
 import { StrategyBuilderTab } from './components/Sensibull/StrategyBuilderTab';
+import { AlgosTab } from './components/AlgosTab';
 import { StrategyLeg } from './utils/payoffEngine';
 import { PositionGroup } from './components/Sensibull/SensibullPositions';
 import { TrendingUp, Layers, Zap, ClipboardList, Wallet, BarChart3 } from 'lucide-react';
@@ -136,7 +137,7 @@ export default function App() {
   const [isSmartApiModalOpen, setIsSmartApiModalOpen] = useState<boolean>(false);
   // Live broker feed is always enabled for genuine exchange trading
   const [liveEnabled, setLiveEnabled] = useState<boolean>(true);
-  const [liveStatus, setLiveStatus] = useState<{ connected: boolean; broker?: 'angelone' | 'fyers'; error: string | null; marketOpen: boolean; ageSeconds: number | null }>({
+  const [liveStatus, setLiveStatus] = useState<{ connected: boolean; broker?: 'angelone' | 'fyers' | 'zerodha'; error: string | null; marketOpen: boolean; ageSeconds: number | null }>({
     connected: false, broker: 'angelone', error: null, marketOpen: false, ageSeconds: null,
   });
   const [liveAll, setLiveAll] = useState<MarketQuote[]>([]);
@@ -150,7 +151,7 @@ export default function App() {
   // -------------------------------------------------------------
   // 3. Navigation Tab & Sensibull Strategy State
   // -------------------------------------------------------------
-  const [activeTab, setActiveTab] = useState<'positions' | 'orders' | 'funds' | 'ledger' | 'setups' | 'builder' | 'watchlist'>('positions');
+  const [activeTab, setActiveTab] = useState<'positions' | 'orders' | 'funds' | 'ledger' | 'setups' | 'builder' | 'algos' | 'watchlist'>('positions');
   const [builderInitialLegs, setBuilderInitialLegs] = useState<StrategyLeg[]>([]);
   const [customPositionGroups, setCustomPositionGroups] = useState<PositionGroup[]>(() => {
     try {
@@ -1841,7 +1842,7 @@ export default function App() {
     setQuotes((prev) => prev.filter((q) => q.symbol !== symbol));
   };
 
-  const handleLiveConnect = async (broker: 'angelone' | 'fyers' = 'angelone', creds?: any) => {
+  const handleLiveConnect = async (broker: 'angelone' | 'fyers' | 'zerodha' = 'angelone', creds?: any) => {
     if (creds) {
       await connectBroker(broker, creds);
     } else {
@@ -2148,8 +2149,8 @@ export default function App() {
         feedLabel={
           liveActive
             ? (liveStatus.marketOpen
-                ? `${liveStatus.broker === 'fyers' ? 'Fyers' : 'Angel'} Live`
-                : `${liveStatus.broker === 'fyers' ? 'Fyers' : 'Angel'} Closed`)
+                ? `${liveStatus.broker === 'fyers' ? 'Fyers' : liveStatus.broker === 'zerodha' ? 'Zerodha' : 'Angel'} · Live`
+                : `${liveStatus.broker === 'fyers' ? 'Fyers' : liveStatus.broker === 'zerodha' ? 'Zerodha' : 'Angel'} · Closed`)
             : (liveEnabled ? 'Sim · offline' : 'Sim')
         }
         simulatedTimeStr={simulatedTimeStr}
@@ -2184,6 +2185,8 @@ export default function App() {
 
         {/* Right Active Workspace Content: on desktop always visible; on mobile visible when activeTab !== 'watchlist' */}
         <main className={`flex-1 overflow-hidden flex-col bg-white ${activeTab === 'watchlist' ? 'hidden md:flex' : 'flex'}`}>
+          {activeTab === 'algos' && <AlgosTab />}
+
           {activeTab === 'positions' && (
             <PositionsTab
               positions={positions}

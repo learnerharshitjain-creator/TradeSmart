@@ -61,7 +61,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({ ledger }) => {
                     : 'bg-white text-[#666] hover:bg-[#f0f0f0] border border-[#e0e0e0]'
                 }`}
               >
-                {type}
+                {type === 'REALIZED_PNL' ? 'Realized P&L' : type}
               </button>
             ))}
           </div>

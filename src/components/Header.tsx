@@ -1,13 +1,13 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { MarketQuote, LicenseInfo } from '../types/trading';
-import { Volume2, VolumeX, Lock, Activity, BarChart3, Clock, FastForward, User, KeyRound, Trash2, LogOut, ChevronDown, ShieldCheck, Sparkles, Layers } from 'lucide-react';
+import { Volume2, VolumeX, Lock, Activity, BarChart3, Clock, FastForward, User, KeyRound, Trash2, LogOut, ChevronDown, ShieldCheck, Sparkles, Layers, Cpu } from 'lucide-react';
 
 interface HeaderProps {
   niftyQuote?: MarketQuote;
   bankNiftyQuote?: MarketQuote;
   sensexQuote?: MarketQuote;
-  activeTab: 'positions' | 'orders' | 'funds' | 'ledger' | 'setups' | 'builder' | 'watchlist';
-  setActiveTab: (tab: 'positions' | 'orders' | 'funds' | 'ledger' | 'setups' | 'builder' | 'watchlist') => void;
+  activeTab: 'positions' | 'orders' | 'funds' | 'ledger' | 'setups' | 'builder' | 'algos' | 'watchlist';
+  setActiveTab: (tab: 'positions' | 'orders' | 'funds' | 'ledger' | 'setups' | 'builder' | 'algos' | 'watchlist') => void;
   openOrdersCount: number;
   openPositionsCount: number;
   availableCash: number;
@@ -125,7 +125,19 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Center: Main Navigation Tabs (Desktop & Tablet) */}
-        <nav className="hidden md:flex items-center gap-1 sm:gap-1.5 overflow-x-auto scrollbar-none py-1">
+        <nav className="hidden md:flex flex-1 min-w-0 mx-2 items-center gap-1 sm:gap-1.5 overflow-x-auto scrollbar-none py-1">
+          <button
+            onClick={() => setActiveTab('algos')}
+            className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              activeTab === 'algos'
+                ? 'text-[#0284c7] font-bold bg-[#e0f2fe]'
+                : 'text-[#64748b] hover:text-[#0f172a]'
+            }`}
+          >
+            <Cpu className="w-3.5 h-3.5 text-[#0284c7]" />
+            <span>Algos</span>
+          </button>
+
           <button
             onClick={() => setActiveTab('positions')}
             className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
@@ -225,7 +237,7 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <span className={`w-2 h-2 rounded-full ${smartApiConnected ? 'bg-[#16a34a] animate-pulse' : 'bg-[#eab308]'}`} />
             <span className="text-[11px] font-bold text-[#0f172a] hidden sm:inline">
-              {smartApiConnected ? 'Angel One · Live' : 'Broker API'}
+              {smartApiConnected ? (feedLabel || 'Broker · Live') : 'Broker API'}
             </span>
             <span className="text-[11px] font-bold text-[#0f172a] sm:hidden">
               {smartApiConnected ? 'Live' : 'API'}
@@ -246,9 +258,9 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
 
           {/* Available Margin */}
-          <div className="hidden lg:flex flex-col items-end">
+          <div className="hidden lg:flex flex-col items-end gap-0.5 px-1">
             <span className="text-[9px] text-[#64748b] font-medium leading-none">Margin</span>
-            <span className="tabular-nums text-xs font-bold text-[#0f172a] leading-tight">
+            <span className="tabular-nums text-xs font-bold text-[#0f172a] leading-none">
               ₹{(availableCash / 100000).toLocaleString('en-IN', { maximumFractionDigits: 1 })}L
             </span>
           </div>

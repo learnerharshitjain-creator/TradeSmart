@@ -92,6 +92,8 @@ class LiveFeed:
         self.jwt: Optional[str] = None
         self.fyers_app_id: Optional[str] = None
         self.fyers_access_token: Optional[str] = None
+        self.kite = None
+        self.kite_token_map: Dict[str, int] = {}
         self.connected = False
         self.error: Optional[str] = None
         self.last_update: float = 0.0
@@ -166,6 +168,28 @@ class LiveFeed:
                     "Please enter your Fyers App ID and Access Token."
                 )
             return c
+        elif b == "zerodha":
+            api_key = db_cfg.get("zerodha_api_key", "")
+            api_secret = db_cfg.get("zerodha_api_secret", "")
+            access_token = db_cfg.get("zerodha_access_token", "")
+
+            if self.username == "HARSHIT":
+                api_key = api_key or os.getenv("ZERODHA_API_KEY", "")
+                api_secret = api_secret or os.getenv("ZERODHA_API_SECRET", "")
+                access_token = access_token or os.getenv("ZERODHA_ACCESS_TOKEN", "")
+
+            c = {
+                "api_key": api_key,
+                "api_secret": api_secret,
+                "access_token": access_token,
+            }
+            if not c["api_key"]:
+                raise RuntimeError("Missing Zerodha API Key. Please enter your Kite Connect API Key.")
+            if not c["access_token"]:
+                raise RuntimeError(
+                    "Zerodha daily Access Token missing or expired. Click 'Login with Zerodha' to generate today's token."
+                )
+            return c
         raise ValueError(f"Unknown broker: {b}")
 
     def login(self, broker: Optional[str] = None) -> None:
@@ -204,6 +228,21 @@ class LiveFeed:
                 raise RuntimeError(f"Fyers error: {pdata.get('message', 'Failed to validate credentials')}")
             self.fyers_app_id = c["app_id"]
             self.fyers_access_token = c["access_token"]
+            self.last_login = time.time()
+        elif b == "zerodha":
+            from kiteconnect import KiteConnect
+
+            c = self._creds("zerodha")
+            kite = KiteConnect(api_key=c["api_key"])
+            kite.set_access_token(c["access_token"])
+            try:
+                kite.profile()
+            except Exception as e:
+                raise RuntimeError(
+                    f"Zerodha authentication failed ({e}). Daily Access Token may be expired — click 'Login with Zerodha'."
+                )
+            self.kite = kite
+            self._load_kite_instruments()
             self.last_login = time.time()
 
     # ------------------------------------------------------------------
@@ -468,9 +507,234 @@ class LiveFeed:
             self.last_update = time.time()
             self.error = None
 
+    # ------------------------------------------------------------------
+    # Zerodha Kite Connect Helpers & Historical Candles
+    # ------------------------------------------------------------------
+    def _load_kite_instruments(self) -> None:
+        if not self.kite:
+            return
+        tmap: Dict[str, int] = {}
+        opt_map: Dict[tuple, Dict[str, Any]] = {}
+        for exch in ("BSE", "BFO", "NSE", "NFO"):
+            try:
+                insts = self.kite.instruments(exch)
+                for ins in insts:
+                    tsym = ins.get("tradingsymbol", "")
+                    tok = int(ins.get("instrument_token", 0))
+                    if tsym and tok:
+                        tmap[f"{exch}:{tsym}"] = tok
+                    itype = ins.get("instrument_type", "")
+                    if exch in ("BFO", "NFO") and itype in ("CE", "PE", "FUT"):
+                        exp = ins.get("expiry")
+                        exp_str = exp.isoformat() if hasattr(exp, "isoformat") else str(exp or "")
+                        strike = int(round(float(ins.get("strike") or 0)))
+                        key = (exch, ins.get("name", ""), exp_str, strike, itype)
+                        opt_map[key] = ins
+            except Exception as e:
+                print(f"[KITE] Failed loading {exch} instruments: {e}")
+        self.kite_token_map = tmap
+        self._kite_opt_map = opt_map
+
+    def _kite_key_for_meta(self, meta: Dict[str, Any]) -> Optional[str]:
+        exch = meta.get("exch", "")
+        sym = meta.get("symbol", "")
+        mtype = meta.get("type", "")
+        if mtype == "INDEX":
+            idx_map = {
+                "NIFTY 50": "NSE:NIFTY 50",
+                "BANK NIFTY": "NSE:NIFTY BANK",
+                "FINNIFTY": "NSE:NIFTY FIN SERVICE",
+                "MIDCPNIFTY": "NSE:NIFTY MID SELECT",
+                "SENSEX": "BSE:SENSEX",
+                "BANKEX": "BSE:BANKEX",
+            }
+            return idx_map.get(sym) or idx_map.get(meta.get("underlying", ""))
+        if exch in ("BFO", "NFO") and mtype in ("CE", "PE", "FUT"):
+            und = (meta.get("underlying") or "").replace("NIFTY 50", "NIFTY").replace("BANK NIFTY", "BANKNIFTY")
+            exp_str = meta.get("expiry") or ""
+            strike = int(meta.get("strike") or 0)
+            ins = getattr(self, "_kite_opt_map", {}).get((exch, und, exp_str, strike, mtype))
+            if ins:
+                return f"{exch}:{ins['tradingsymbol']}"
+        name = meta.get("name", sym)
+        return f"{exch}:{name}" if exch and name else None
+
+    def _fetch_zerodha_quotes(self) -> None:
+        if not self.kite:
+            raise RuntimeError("Zerodha Kite session not initialized")
+        items = list(self.universe.values())
+        key_to_metas: Dict[str, List[Dict[str, Any]]] = {}
+        for m in items:
+            k = self._kite_key_for_meta(m)
+            if k:
+                key_to_metas.setdefault(k, []).append(m)
+
+        all_keys = list(key_to_metas.keys())
+        new_q: Dict[str, Dict[str, Any]] = {}
+        new_d: Dict[str, Dict[str, Any]] = {}
+
+        for i in range(0, len(all_keys), 200):
+            batch_keys = all_keys[i:i + 200]
+            self._throttle()
+            resp = self.kite.quote(batch_keys)
+            for k, qdata in (resp or {}).items():
+                for meta in key_to_metas.get(k, []):
+                    ltp = float(qdata.get("last_price") or 0)
+                    ohlc = qdata.get("ohlc") or {}
+                    prev_close = float(ohlc.get("close") or ltp or 0)
+                    change = round(ltp - prev_close, 2)
+                    pchange = round((change / prev_close) * 100, 2) if prev_close else 0.0
+                    new_q[meta["symbol"]] = {
+                        "symbol": meta["symbol"],
+                        "name": meta["name"],
+                        "ltp": ltp,
+                        "prevClose": prev_close,
+                        "change": change,
+                        "pchange": pchange,
+                        "open": float(ohlc.get("open") or ltp),
+                        "high": float(ohlc.get("high") or ltp),
+                        "low": float(ohlc.get("low") or ltp),
+                        "close": prev_close,
+                        "volume": int(qdata.get("volume") or 0),
+                        "lotSize": meta["lot"],
+                        "type": meta["type"],
+                        "exchange": meta["exchange"],
+                        "segment": meta["segment"],
+                        "underlying": meta["underlying"],
+                        "strike": meta["strike"],
+                        "expiry": meta["expiry"],
+                        "oi": int(qdata.get("oi") or 0),
+                        "feedTime": datetime.now(IST).strftime("%H:%M:%S"),
+                    }
+                    kd = qdata.get("depth") or {}
+                    if kd:
+                        bids = [{"price": float(x.get("price", 0)), "orders": int(x.get("orders", 0)), "quantity": int(x.get("quantity", 0))} for x in kd.get("buy", [])]
+                        asks = [{"price": float(x.get("price", 0)), "orders": int(x.get("orders", 0)), "quantity": int(x.get("quantity", 0))} for x in kd.get("sell", [])]
+                        new_d[meta["symbol"]] = {
+                            "bids": bids,
+                            "asks": asks,
+                            "totalBuyQty": int(qdata.get("buy_quantity") or sum(b["quantity"] for b in bids)),
+                            "totalSellQty": int(qdata.get("sell_quantity") or sum(a["quantity"] for a in asks)),
+                        }
+
+        for sym, q in new_q.items():
+            if q["type"] in ("CE", "PE") and q["underlying"] in new_q and q.get("expiry"):
+                spot = new_q[q["underlying"]]["ltp"]
+                exp_dt = datetime.combine(date.fromisoformat(q["expiry"]), datetime.min.time(), IST) + timedelta(hours=15, minutes=30)
+                t = max((exp_dt - now_ist()).total_seconds() / (365 * 24 * 3600), 1e-4)
+                iv = _implied_vol(q["ltp"], spot, q["strike"], t, q["type"])
+                q["greeks"] = black_scholes_price(spot, q["strike"], t, iv, option_type=q["type"])
+
+        with self.lock:
+            self.quotes = new_q
+            self.depth = new_d
+            self.last_update = time.time()
+            self.error = None
+
+    def get_historical_candles(
+        self,
+        symbol: str,
+        interval: str = "3m",
+        days: int = 3,
+    ) -> List[Dict[str, Any]]:
+        """Unified historical candle fetcher for Angel One SmartAPI & Zerodha Kite."""
+        meta = self.universe.get(symbol)
+        if not meta:
+            return []
+        now_dt = now_ist()
+        from_dt = now_dt - timedelta(days=days)
+
+        if self.broker == "zerodha" and self.kite:
+            k_key = self._kite_key_for_meta(meta)
+            inst_tok = self.kite_token_map.get(k_key or "")
+            if not inst_tok:
+                return []
+            imap = {"1m": "minute", "3m": "3minute", "5m": "5minute", "15m": "15minute", "1d": "day"}
+            k_interval = imap.get(interval, "3minute")
+            self._throttle()
+            raw = self.kite.historical_data(inst_tok, from_dt.replace(tzinfo=None), now_dt.replace(tzinfo=None), k_interval)
+            return [
+                {
+                    "time": c["date"].isoformat() if hasattr(c["date"], "isoformat") else str(c["date"]),
+                    "open": float(c["open"]),
+                    "high": float(c["high"]),
+                    "low": float(c["low"]),
+                    "close": float(c["close"]),
+                    "volume": int(c.get("volume") or 0),
+                }
+                for c in (raw or [])
+            ]
+
+        if self.broker == "angelone" and self.smart:
+            imap = {"1m": "ONE_MINUTE", "3m": "THREE_MINUTE", "5m": "FIVE_MINUTE", "15m": "FIFTEEN_MINUTE", "1d": "ONE_DAY"}
+            a_interval = imap.get(interval, "THREE_MINUTE")
+            payload = {
+                "exchange": meta["exch"],
+                "symboltoken": str(meta["token"]),
+                "interval": a_interval,
+                "fromdate": from_dt.strftime("%Y-%m-%d %H:%M"),
+                "todate": now_dt.strftime("%Y-%m-%d %H:%M"),
+            }
+            self._throttle()
+            resp = self.smart.getCandleData(payload)
+            if not resp or not resp.get("status"):
+                return []
+            rows = resp.get("data") or []
+            return [
+                {
+                    "time": str(r[0]),
+                    "open": float(r[1]),
+                    "high": float(r[2]),
+                    "low": float(r[3]),
+                    "close": float(r[4]),
+                    "volume": int(r[5]) if len(r) > 5 else 0,
+                }
+                for r in rows
+            ]
+
+        return []
+
+    def resolve_option_contract(self, underlying_key: str, strike: int, opt_type: str) -> Optional[Dict[str, Any]]:
+        """Find nearest active expiry option contract for an underlying (e.g. SENSEX, 83600, PE) and subscribe it."""
+        today = now_ist().date()
+        # First check existing universe
+        candidates = [
+            m for m in self.universe.values()
+            if m.get("underlying") == underlying_key
+            and m.get("type") == opt_type.upper()
+            and m.get("strike") == strike
+            and m.get("expiry")
+            and date.fromisoformat(m["expiry"]) >= today
+        ]
+        if candidates:
+            candidates.sort(key=lambda x: x["expiry"])
+            return candidates[0]
+
+        # Fallback: search master
+        master_name = "SENSEX" if underlying_key == "SENSEX" else ("NIFTY" if underlying_key == "NIFTY 50" else underlying_key.replace(" ", ""))
+        target_strike_int = int(round(strike * 100))
+        matches = [
+            r for r in self.master
+            if r.get("name") == master_name
+            and r.get("instrumenttype") in ("OPTIDX", "OPTSTK")
+            and str(r.get("symbol", "")).endswith(opt_type.upper())
+            and r.get("_expiry") and r["_expiry"] >= today
+            and abs(float(r.get("strike") or 0) - target_strike_int) < 10.0
+        ]
+        if not matches:
+            return None
+        matches.sort(key=lambda x: x["_expiry"])
+        chosen = matches[0]
+        sym = chosen["symbol"]
+        self.subscribe([sym])
+        return self.universe.get(sym)
+
     def refresh_once(self) -> None:
         if self.broker == "fyers":
             self._fetch_fyers_quotes()
+            return
+        if self.broker == "zerodha":
+            self._fetch_zerodha_quotes()
             return
 
         # Default: Angel One
@@ -575,6 +839,7 @@ class LiveFeed:
             self.connected = False
             self.smart = None
             self.jwt = None
+            self.kite = None
             self.error = None
 
     def _loop(self) -> None:

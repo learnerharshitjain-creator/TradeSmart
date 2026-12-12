@@ -17,6 +17,8 @@ import {
   getBrokerConfig,
   saveBrokerConfig,
   connectBroker,
+  getZerodhaLoginUrl,
+  exchangeZerodhaRequestToken,
   BrokerConfigResponse
 } from '../utils/liveApi';
 
@@ -29,8 +31,8 @@ interface SmartAPIModalProps {
   error: string | null;
   instrumentCount: number;
   watchlistCount?: number;
-  activeBroker?: 'angelone' | 'fyers';
-  onConnect: (broker: 'angelone' | 'fyers', creds?: any) => Promise<void>;
+  activeBroker?: 'angelone' | 'fyers' | 'zerodha';
+  onConnect: (broker: 'angelone' | 'fyers' | 'zerodha', creds?: any) => Promise<void>;
   onDisconnect: () => void;
 }
 
@@ -47,7 +49,7 @@ export const SmartAPIModal: React.FC<SmartAPIModalProps> = ({
   onConnect,
   onDisconnect,
 }) => {
-  const [selectedBroker, setSelectedBroker] = useState<'angelone' | 'fyers'>('angelone');
+  const [selectedBroker, setSelectedBroker] = useState<'angelone' | 'fyers' | 'zerodha'>('angelone');
   const [busy, setBusy] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -67,6 +69,12 @@ export const SmartAPIModal: React.FC<SmartAPIModalProps> = ({
   const [fyersAppId, setFyersAppId] = useState('');
   const [fyersAccessToken, setFyersAccessToken] = useState('');
   const [fyersSecretKey, setFyersSecretKey] = useState('');
+
+  const [zerodhaApiKey, setZerodhaApiKey] = useState('');
+  const [zerodhaApiSecret, setZerodhaApiSecret] = useState('');
+  const [zerodhaAccessToken, setZerodhaAccessToken] = useState('');
+  const [zerodhaRequestToken, setZerodhaRequestToken] = useState('');
+  const [zerodhaTokenDate, setZerodhaTokenDate] = useState('');
 
   // Fetch saved config from backend on modal open
   useEffect(() => {
@@ -90,6 +98,12 @@ export const SmartAPIModal: React.FC<SmartAPIModalProps> = ({
           setFyersAccessToken(cfg.fyers.access_token || '');
           setFyersSecretKey(cfg.fyers.secret_key || '');
         }
+        if (cfg.zerodha) {
+          setZerodhaApiKey(cfg.zerodha.api_key || '');
+          setZerodhaApiSecret(cfg.zerodha.api_secret || '');
+          setZerodhaAccessToken(cfg.zerodha.access_token || '');
+          setZerodhaTokenDate(cfg.zerodha.token_date || '');
+        }
       })
       .catch((e) => {
         console.warn('Could not load broker config from backend:', e);
@@ -112,12 +126,20 @@ export const SmartAPIModal: React.FC<SmartAPIModalProps> = ({
           angel_totp_secret: angelTotp.trim(),
           set_active: true,
         });
-      } else {
+      } else if (selectedBroker === 'fyers') {
         await saveBrokerConfig({
           broker: 'fyers',
           fyers_app_id: fyersAppId.trim(),
           fyers_access_token: fyersAccessToken.trim(),
           fyers_secret_key: fyersSecretKey.trim(),
+          set_active: true,
+        });
+      } else {
+        await saveBrokerConfig({
+          broker: 'zerodha',
+          zerodha_api_key: zerodhaApiKey.trim(),
+          zerodha_api_secret: zerodhaApiSecret.trim(),
+          zerodha_access_token: zerodhaAccessToken.trim(),
           set_active: true,
         });
       }
@@ -135,6 +157,11 @@ export const SmartAPIModal: React.FC<SmartAPIModalProps> = ({
     setLocalError(null);
     setSaveSuccess(false);
     try {
+      if (selectedBroker === 'zerodha' && zerodhaRequestToken.trim()) {
+        await exchangeZerodhaRequestToken(zerodhaRequestToken.trim(), zerodhaApiKey.trim(), zerodhaApiSecret.trim());
+        await onConnect('zerodha');
+        return;
+      }
       const creds = selectedBroker === 'angelone'
         ? {
             angel_api_key: angelApiKey.trim(),
@@ -142,10 +169,16 @@ export const SmartAPIModal: React.FC<SmartAPIModalProps> = ({
             angel_mpin: angelMpin.trim(),
             angel_totp_secret: angelTotp.trim(),
           }
-        : {
+        : selectedBroker === 'fyers'
+        ? {
             fyers_app_id: fyersAppId.trim(),
             fyers_access_token: fyersAccessToken.trim(),
             fyers_secret_key: fyersSecretKey.trim(),
+          }
+        : {
+            zerodha_api_key: zerodhaApiKey.trim(),
+            zerodha_api_secret: zerodhaApiSecret.trim(),
+            zerodha_access_token: zerodhaAccessToken.trim(),
           };
 
       await onConnect(selectedBroker, creds);
@@ -189,30 +222,42 @@ export const SmartAPIModal: React.FC<SmartAPIModalProps> = ({
             <label className="text-[11px] font-bold text-[#475569] uppercase tracking-wider block mb-1.5">
               Select Broker API Feed
             </label>
-            <div className="grid grid-cols-2 gap-2 p-1 bg-[#f1f5f9] rounded border border-[#e2e8f0]">
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#f1f5f9] rounded border border-[#e2e8f0]">
               <button
                 type="button"
                 onClick={() => { setSelectedBroker('angelone'); setLocalError(null); }}
-                className={`flex items-center justify-center gap-2 py-2 px-3 rounded font-semibold text-xs transition-all ${
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded font-semibold text-xs transition-all ${
                   selectedBroker === 'angelone'
                     ? 'bg-white text-[#0284c7] shadow-xs border border-[#cbd5e1]'
                     : 'text-[#64748b] hover:text-[#0f172a]'
                 }`}
               >
                 <span className="w-2 h-2 rounded-full bg-[#0284c7]" />
-                Angel One (SmartAPI)
+                Angel One
+              </button>
+              <button
+                type="button"
+                onClick={() => { setSelectedBroker('zerodha'); setLocalError(null); }}
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded font-semibold text-xs transition-all ${
+                  selectedBroker === 'zerodha'
+                    ? 'bg-white text-[#0284c7] shadow-xs border border-[#cbd5e1]'
+                    : 'text-[#64748b] hover:text-[#0f172a]'
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full bg-[#ea580c]" />
+                Zerodha Kite
               </button>
               <button
                 type="button"
                 onClick={() => { setSelectedBroker('fyers'); setLocalError(null); }}
-                className={`flex items-center justify-center gap-2 py-2 px-3 rounded font-semibold text-xs transition-all ${
+                className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded font-semibold text-xs transition-all ${
                   selectedBroker === 'fyers'
                     ? 'bg-white text-[#0284c7] shadow-xs border border-[#cbd5e1]'
                     : 'text-[#64748b] hover:text-[#0f172a]'
                 }`}
               >
                 <span className="w-2 h-2 rounded-full bg-[#16a34a]" />
-                Fyers (API v3)
+                Fyers v3
               </button>
             </div>
           </div>
@@ -385,14 +430,98 @@ export const SmartAPIModal: React.FC<SmartAPIModalProps> = ({
             </div>
           )}
 
+          {/* Form Fields: Zerodha Kite Connect */}
+          {selectedBroker === 'zerodha' && (
+            <div className="space-y-3 p-3.5 rounded border border-[#e2e8f0] bg-[#fafafa]">
+              <div className="flex items-center justify-between pb-1 border-b border-[#e2e8f0]">
+                <span className="font-bold text-xs text-[#0f172a]">Zerodha Kite Connect API</span>
+                <a
+                  href="https://developers.kite.trade"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center gap-1 text-[11px] text-[#0284c7] hover:underline"
+                >
+                  <span>developers.kite.trade</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#475569] mb-1">
+                    API Key <span className="text-[#dc2626]">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={zerodhaApiKey}
+                    onChange={(e) => setZerodhaApiKey(e.target.value)}
+                    placeholder="Kite API Key"
+                    className="w-full px-3 py-2 bg-white border border-[#cbd5e1] rounded text-xs font-mono outline-none focus:border-[#0284c7]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#475569] mb-1">
+                    API Secret <span className="text-[#dc2626]">*</span>
+                  </label>
+                  <input
+                    type="password"
+                    value={zerodhaApiSecret}
+                    onChange={(e) => setZerodhaApiSecret(e.target.value)}
+                    placeholder="Kite API Secret"
+                    className="w-full px-3 py-2 bg-white border border-[#cbd5e1] rounded text-xs font-mono outline-none focus:border-[#0284c7]"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2 p-2.5 bg-orange-50 border border-orange-200 rounded">
+                <div className="text-[11px] text-orange-900">
+                  <div className="font-bold">Daily 1-Click Login (Office / Mobile)</div>
+                  <div className="text-orange-700">
+                    {zerodhaTokenDate ? `Last token date: ${zerodhaTokenDate}` : 'Set redirect URL on Kite to /api/broker/zerodha/callback'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await saveBrokerConfig({
+                        broker: 'zerodha',
+                        zerodha_api_key: zerodhaApiKey.trim(),
+                        zerodha_api_secret: zerodhaApiSecret.trim(),
+                        set_active: true,
+                      });
+                      const url = await getZerodhaLoginUrl();
+                      window.open(url, '_blank');
+                    } catch (e: any) {
+                      setLocalError(e.message || 'Could not get Zerodha login URL');
+                    }
+                  }}
+                  className="px-3 py-1.5 bg-[#ea580c] hover:bg-[#c2410c] text-white text-xs font-bold rounded shrink-0 cursor-pointer"
+                >
+                  Login with Zerodha
+                </button>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-[#475569] mb-1">
+                  Request Token (Optional — if pasting manually from redirect URL)
+                </label>
+                <input
+                  type="text"
+                  value={zerodhaRequestToken}
+                  onChange={(e) => setZerodhaRequestToken(e.target.value)}
+                  placeholder="Paste request_token=... here and click Connect"
+                  className="w-full px-3 py-2 bg-white border border-[#cbd5e1] rounded text-xs font-mono outline-none focus:border-[#0284c7]"
+                />
+              </div>
+            </div>
+          )}
+
           {/* Connection Status Card */}
           <div className="flex items-center justify-between p-3 rounded border border-[#e2e8f0] bg-[#f8fafc]">
             <div>
               <div className="font-semibold text-xs text-[#0f172a]">
                 {connected
                   ? (marketOpen
-                      ? `Live Connected (${activeBroker === 'fyers' ? 'Fyers' : 'Angel One'})`
-                      : `Connected (${activeBroker === 'fyers' ? 'Fyers' : 'Angel One'}) — Market Closed`)
+                      ? `Live Connected (${activeBroker === 'fyers' ? 'Fyers' : activeBroker === 'zerodha' ? 'Zerodha Kite' : 'Angel One'})`
+                      : `Connected (${activeBroker === 'fyers' ? 'Fyers' : activeBroker === 'zerodha' ? 'Zerodha Kite' : 'Angel One'}) — Market Closed`)
                   : 'Broker Feed Disconnected'}
               </div>
               {connected && (
@@ -460,7 +589,7 @@ export const SmartAPIModal: React.FC<SmartAPIModalProps> = ({
               className="px-4 py-1.5 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60 shadow-xs"
             >
               {busy && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-              {connected && activeBroker === selectedBroker ? 'Reconnect' : `Save & Connect to ${selectedBroker === 'fyers' ? 'Fyers' : 'Angel One'}`}
+              {connected && activeBroker === selectedBroker ? 'Reconnect' : `Save & Connect to ${selectedBroker === 'fyers' ? 'Fyers' : selectedBroker === 'zerodha' ? 'Zerodha' : 'Angel One'}`}
             </button>
           </div>
         </div>
