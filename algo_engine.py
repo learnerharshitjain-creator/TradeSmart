@@ -19,6 +19,7 @@ from database import (
     get_account_state,
     get_algo_config,
     get_algo_configs,
+    get_broker_config,
     get_db_connection,
     record_trade_entry,
     record_trade_exit,
@@ -428,7 +429,15 @@ class AlgoManager:
 
         feed = self._get_feed("HARSHIT")
         if not feed.connected:
-            return
+            try:
+                bcfg = get_broker_config("HARSHIT")
+                if (bcfg.get("active_broker") or "angelone") == "angelone":
+                    feed.connect("angelone")
+                    add_algo_log(cfg["id"], "INFO", "Auto-connected Angel One SmartAPI via TOTP for 9:20 AM session")
+            except Exception as e:
+                add_algo_log(cfg["id"], "WARN", f"Waiting for Angel One feed connection: {e}")
+            if not feed.connected:
+                return
 
         # Daily loss guard
         if float(cfg.get("daily_pnl") or 0.0) <= -abs(float(c["max_daily_loss"])):
