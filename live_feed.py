@@ -256,8 +256,9 @@ class LiveFeed:
         cache_file = os.path.join(os.path.dirname(__file__), "scrip_master_cache.json")
         raw_data = None
 
-        # 1. Prefer local cached scrip master for instant zero-delay terminal startup
-        if os.path.exists(cache_file):
+        # 1. Use local cached scrip master ONLY if fresh (< 12 hours old)
+        cache_is_fresh = os.path.exists(cache_file) and (time.time() - os.path.getmtime(cache_file) < 12 * 3600)
+        if cache_is_fresh:
             try:
                 with open(cache_file, "r", encoding="utf-8") as f:
                     raw_data = json.load(f)
@@ -265,10 +266,10 @@ class LiveFeed:
                 print(f"[LiveFeed] Cache load error: {e}")
                 raw_data = None
 
-        # 2. If no cache found, safely attempt download without crashing
+        # 2. If missing or stale (> 12h), download fresh scrip master from Angel One
         if not raw_data:
             try:
-                print("[LiveFeed] Fetching Angel One scrip master from network...")
+                print("[LiveFeed] Fetching fresh Angel One scrip master from network...")
                 r = requests.get(SCRIP_MASTER_URL, timeout=30)
                 r.raise_for_status()
                 raw_data = r.json()
@@ -278,8 +279,15 @@ class LiveFeed:
                 except Exception:
                     pass
             except Exception as e:
-                print(f"[LiveFeed] Warning: Failed to download scrip master ({e}). Running in fallback mode.")
-                raw_data = []
+                print(f"[LiveFeed] Warning: Failed to download scrip master ({e}). Falling back to local cache.")
+                if os.path.exists(cache_file):
+                    try:
+                        with open(cache_file, "r", encoding="utf-8") as f:
+                            raw_data = json.load(f)
+                    except Exception:
+                        raw_data = []
+                else:
+                    raw_data = []
 
         if not raw_data or not isinstance(raw_data, list):
             self.master = []
