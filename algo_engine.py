@@ -917,6 +917,7 @@ class AlgoManager:
         rr_ratio = float(c.get("rr_ratio", 2.0))
         lots = int(c.get("lots_per_trade", 1))
         scanned = 0
+        valid_candles = 0
 
         for meta in fno_list:
             if self._stop_event.is_set():
@@ -935,58 +936,84 @@ class AlgoManager:
                 if len(active_trades) >= int(c["max_open_trades"]) or int(cfg.get("daily_trades") or 0) >= int(c["max_trades_per_day"]):
                     return
 
+            # Respect candle API cooldown instead of silently returning empty lists
+            cd_rem = getattr(feed, "_candle_cooldown_until", 0.0) - time.time()
+            if cd_rem > 0:
+                time.sleep(min(cd_rem + 1.0, 22.0))
+
             sym = meta["symbol"]
             scanned += 1
             if any(t.get("symbol") == sym for t in active_trades):
                 continue
 
-            candles = feed.get_historical_candles(sym, interval="3m", days=5, meta_override=meta)
-            if len(candles) < ema_period + 4:
+            # Use NSE Cash (-EQ) chart for signal detection as requested
+            eq_sym = meta.get("eq_symbol")
+            eq_tok = meta.get("eq_token")
+            if eq_sym and eq_tok:
+                chart_meta = {"symbol": eq_sym, "token": eq_tok, "exch": "NSE"}
+                chart_sym = eq_sym
+            else:
+                chart_meta = meta
+                chart_sym = sym
+
+            candles = feed.get_historical_candles(chart_sym, interval="3m", days=5, meta_override=chart_meta)
+            if len(candles) < ema_period + 5:
                 continue
+            valid_candles += 1
 
             closed = candles[:-1]  # Strictly closed 3-min candles
             closes = [float(x["close"]) for x in closed]
             emas = compute_ema_series(closes, ema_period)
-            prev_close, curr_close = closes[-2], closes[-1]
-            prev_ema, curr_ema = emas[-2], emas[-1]
-            prev_candle = closed[-2]
-            signal_candle_time = str(closed[-1].get("time", ""))
 
+            # Check last 2 closed candles so a 3-4 min scan cycle never misses a fresh crossover
             traded_candles = state.get("traded_candles") or {}
-            if traded_candles.get(sym) == signal_candle_time:
-                continue
-
             side: Optional[str] = None
-            if prev_close <= prev_ema and curr_close > curr_ema:
-                side = "BUY"
-            elif prev_close >= prev_ema and curr_close < curr_ema:
-                side = "SELL"
+            sl_pts = 0.0
+            signal_candle_time = ""
+            for idx in (-1, -2):
+                c_close = closes[idx]
+                p_close = closes[idx - 1]
+                c_ema = emas[idx]
+                p_ema = emas[idx - 1]
+                p_candle = closed[idx - 1]
+                cand_time = str(closed[idx].get("time", ""))
+                if traded_candles.get(sym) == cand_time:
+                    continue
+                if p_close <= p_ema and c_close > c_ema:
+                    pts = round(c_close - float(p_candle["low"]), 2)
+                    if pts > 0:
+                        side = "BUY"
+                        sl_pts = pts
+                        signal_candle_time = cand_time
+                        break
+                elif p_close >= p_ema and c_close < c_ema:
+                    pts = round(float(p_candle["high"]) - c_close, 2)
+                    if pts > 0:
+                        side = "SELL"
+                        sl_pts = pts
+                        signal_candle_time = cand_time
+                        break
 
-            if not side:
+            if not side or sl_pts <= 0:
                 continue
 
-            # Subscribe so we get live LTP for execution and SL/Target tracking
+            # Subscribe Futures contract so we get live LTP for execution and SL/Target tracking
             try:
                 feed.subscribe([sym])
             except Exception:
                 pass
 
-            live_ltp = float((feed.quotes.get(sym) or {}).get("ltp") or curr_close)
+            live_ltp = float((feed.quotes.get(sym) or {}).get("ltp") or 0.0)
             if live_ltp <= 0:
-                live_ltp = curr_close
+                fut_candles = feed.get_historical_candles(sym, interval="3m", days=1, meta_override=meta)
+                live_ltp = float(fut_candles[-1]["close"]) if fut_candles else closes[-1]
 
             if side == "BUY":
-                sl_price = round(float(prev_candle["low"]), 2)
-                sl_pts = round(live_ltp - sl_price, 2)
-                if sl_pts <= 0:
-                    continue
+                sl_price = round(live_ltp - sl_pts, 2)
                 target_price = round(live_ltp + rr_ratio * sl_pts, 2)
                 entry_reason = f"Signal Entry (Long) @ ₹{live_ltp}"
             else:
-                sl_price = round(float(prev_candle["high"]), 2)
-                sl_pts = round(sl_price - live_ltp, 2)
-                if sl_pts <= 0:
-                    continue
+                sl_price = round(live_ltp + sl_pts, 2)
                 target_price = round(live_ltp - rr_ratio * sl_pts, 2)
                 entry_reason = f"Signal Entry (Short) @ ₹{live_ltp}"
 
@@ -1068,4 +1095,6 @@ class AlgoManager:
         state = cfg.get("state") or {}
         state["last_scan_at"] = now_ist().isoformat()
         state["scanned_count"] = scanned
+        state["valid_candles"] = valid_candles
         upsert_algo_config(setup_id=cfg["id"], name=cfg["name"], state=state)
+        add_algo_log(cfg["id"], "INFO", f"Scan cycle complete: {valid_candles}/{scanned} F&O Cash charts evaluated")

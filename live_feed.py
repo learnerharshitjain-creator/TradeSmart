@@ -647,12 +647,16 @@ class LiveFeed:
             self.error = None
 
     def get_fno_futures_universe(self) -> List[Dict[str, Any]]:
-        """Returns nearest active expiry FUTSTK contracts for all F&O stocks in scrip master."""
+        """Returns nearest active expiry FUTSTK contracts + NSE Cash (-EQ) token for all F&O stocks."""
         today = now_ist().date()
         by_name: Dict[str, List[Dict[str, Any]]] = {}
+        eq_by_name: Dict[str, Dict[str, Any]] = {}
         for r in self.master:
-            if (
-                r.get("exch_seg") == "NFO"
+            exch = r.get("exch_seg")
+            if exch == "NSE" and str(r.get("symbol", "")).endswith("-EQ"):
+                eq_by_name[r.get("name", "")] = r
+            elif (
+                exch == "NFO"
                 and r.get("instrumenttype") == "FUTSTK"
                 and r.get("_expiry")
                 and r["_expiry"] >= today
@@ -664,6 +668,7 @@ class LiveFeed:
         for name in sorted(by_name.keys()):
             rows = sorted(by_name[name], key=lambda x: x["_expiry"])
             chosen = rows[0]
+            eq_row = eq_by_name.get(name)
             out.append({
                 "symbol": chosen["symbol"],
                 "name": chosen["symbol"],
@@ -676,6 +681,8 @@ class LiveFeed:
                 "underlying": name,
                 "strike": None,
                 "expiry": chosen["_expiry"].isoformat(),
+                "eq_symbol": eq_row["symbol"] if eq_row else None,
+                "eq_token": eq_row["token"] if eq_row else None,
             })
         return out
 
@@ -745,7 +752,7 @@ class LiveFeed:
             }
             try:
                 with self._api_lock:
-                    self._throttle(0.55)
+                    self._throttle(1.15)
                     try:
                         resp = self.smart.getCandleData(payload)
                     finally:
