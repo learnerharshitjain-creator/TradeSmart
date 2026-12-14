@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -956,43 +956,62 @@ class AlgoManager:
                 chart_meta = meta
                 chart_sym = sym
 
-            candles = feed.get_historical_candles(chart_sym, interval="3m", days=5, meta_override=chart_meta)
+            candles = feed.get_historical_candles(chart_sym, interval="3m", days=15, meta_override=chart_meta)
             if len(candles) < ema_period + 5:
+                continue
+
+            now_dt = now_ist()
+            closed = []
+            for c_row in candles:
+                try:
+                    c_dt = datetime.fromisoformat(str(c_row.get("time", "")))
+                    if c_dt.tzinfo is None:
+                        c_dt = c_dt.replace(tzinfo=IST)
+                    if c_dt + timedelta(minutes=3) <= now_dt:
+                        closed.append(c_row)
+                except Exception:
+                    continue
+
+            if len(closed) < ema_period + 3:
                 continue
             valid_candles += 1
 
-            closed = candles[:-1]  # Strictly closed 3-min candles
             closes = [float(x["close"]) for x in closed]
             emas = compute_ema_series(closes, ema_period)
 
-            # Check last 2 closed candles so a 3-4 min scan cycle never misses a fresh crossover
+            # Evaluate strictly the latest closed 3-min candle (closed within last 4.5 min)
             traded_candles = state.get("traded_candles") or {}
             side: Optional[str] = None
             sl_pts = 0.0
             signal_candle_time = ""
-            for idx in (-1, -2):
-                c_close = closes[idx]
-                p_close = closes[idx - 1]
-                c_ema = emas[idx]
-                p_ema = emas[idx - 1]
-                p_candle = closed[idx - 1]
-                cand_time = str(closed[idx].get("time", ""))
-                if traded_candles.get(sym) == cand_time:
-                    continue
+            c_close = closes[-1]
+            p_close = closes[-2]
+            c_ema = emas[-1]
+            p_ema = emas[-2]
+            p_candle = closed[-2]
+            cand_time = str(closed[-1].get("time", ""))
+
+            try:
+                last_c_dt = datetime.fromisoformat(cand_time)
+                if last_c_dt.tzinfo is None:
+                    last_c_dt = last_c_dt.replace(tzinfo=IST)
+                is_recent = (now_dt - (last_c_dt + timedelta(minutes=3))).total_seconds() <= 270
+            except Exception:
+                is_recent = True
+
+            if is_recent and traded_candles.get(sym) != cand_time:
                 if p_close <= p_ema and c_close > c_ema:
                     pts = round(c_close - float(p_candle["low"]), 2)
                     if pts > 0:
                         side = "BUY"
                         sl_pts = pts
                         signal_candle_time = cand_time
-                        break
                 elif p_close >= p_ema and c_close < c_ema:
                     pts = round(float(p_candle["high"]) - c_close, 2)
                     if pts > 0:
                         side = "SELL"
                         sl_pts = pts
                         signal_candle_time = cand_time
-                        break
 
             if not side or sl_pts <= 0:
                 continue
