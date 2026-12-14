@@ -273,6 +273,7 @@ class AlgoManager:
         self._scanner_thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
         self._last_eval_ts = 0.0
+        self._setup2_history: Dict[str, List[Dict[str, Any]]] = {}
         self.ensure_default_setups()
 
     def ensure_default_setups(self) -> None:
@@ -926,12 +927,16 @@ class AlgoManager:
             if (now.hour * 60 + now.minute) >= last_entry_m:
                 break
 
-            # Refresh config periodically so Stop Algo / max_open_trades takes effect immediately
-            if scanned % 10 == 0:
+            # Refresh config & persist progress periodically
+            if scanned > 0 and scanned % 25 == 0:
                 cfg = get_algo_config(SETUP_2_ID) or cfg
                 if not cfg.get("enabled"):
                     return
                 state = cfg.get("state") or {}
+                state["last_scan_at"] = now_ist().isoformat()
+                state["scanned_count"] = scanned
+                state["valid_candles"] = valid_candles
+                upsert_algo_config(setup_id=cfg["id"], name=cfg["name"], state=state)
                 active_trades = list(state.get("active_trades") or [])
                 if len(active_trades) >= int(c["max_open_trades"]) or int(cfg.get("daily_trades") or 0) >= int(c["max_trades_per_day"]):
                     return
@@ -956,7 +961,24 @@ class AlgoManager:
                 chart_meta = meta
                 chart_sym = sym
 
-            candles = feed.get_historical_candles(chart_sym, interval="3m", days=15, meta_override=chart_meta)
+            cached_hist = self._setup2_history.get(chart_sym)
+            if not cached_hist:
+                candles = feed.get_historical_candles(chart_sym, interval="3m", days=15, meta_override=chart_meta)
+                if not candles:
+                    candles = feed.get_historical_candles(chart_sym, interval="3m", days=10, meta_override=chart_meta)
+                if candles:
+                    self._setup2_history[chart_sym] = candles
+            else:
+                recent = feed.get_historical_candles(chart_sym, interval="3m", days=1, meta_override=chart_meta)
+                if recent:
+                    by_t = {x["time"]: x for x in cached_hist}
+                    for x in recent:
+                        by_t[x["time"]] = x
+                    candles = [by_t[t] for t in sorted(by_t.keys())][-1500:]
+                    self._setup2_history[chart_sym] = candles
+                else:
+                    candles = cached_hist
+
             if len(candles) < ema_period + 5:
                 continue
 
