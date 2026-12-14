@@ -280,3 +280,14 @@ export async function fetchTradeJournal(setupId?: string): Promise<TradeJournalI
   if (!r.ok) return [];
   return (await r.json()).trades || [];
 }
+
+/**
+ * Backend stores UTC ISO strings (often without trailing 'Z').
+ * Normalize naive ISO strings as UTC so browser displays exact IST.
+ */
+export function parseUtcDate(ts: string): Date {
+  if (!ts) return new Date(NaN);
+  const s = ts.trim();
+  const hasTz = s.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(s);
+  return new Date(hasTz || !s.includes('T') ? s : `${s}Z`);
+}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { OrderItem } from '../types/trading';
 import { CheckCircle2, XCircle, Clock, Ban, Filter, AlertCircle, Edit3, X, ShieldAlert, Target, Download } from 'lucide-react';
+import { parseUtcDate } from '../utils/liveApi';
 
 interface OrdersTabProps {
   orders: OrderItem[];
@@ -110,10 +111,11 @@ export const OrdersTab: React.FC<OrdersTabProps> = ({ orders, onCancelOrder, onM
                 return (
                   <tr key={order.id} className="hover:bg-[#f9fbfd] transition-colors">
                     <td className="py-3 px-4 tabular-nums text-[#666] text-[11px]">
-                      {new Date(order.placedAt).toLocaleTimeString('en-IN', {
+                      {parseUtcDate(order.placedAt).toLocaleTimeString('en-IN', {
                         hour: '2-digit',
                         minute: '2-digit',
                         second: '2-digit',
+                        timeZone: 'Asia/Kolkata',
                       })}
                     </td>
 

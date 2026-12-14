@@ -24,6 +24,7 @@ import {
   updateAlgoConfig,
   fetchAlgoLogs,
   fetchTradeJournal,
+  parseUtcDate,
 } from '../utils/liveApi';
 
 export const AlgosTab: React.FC = () => {
@@ -353,7 +354,7 @@ export const AlgosTab: React.FC = () => {
               logs.map((l) => (
                 <div key={l.id} className="p-1.5 rounded bg-[#f8fafc] border border-[#f1f5f9]">
                   <span className="text-[#64748b] mr-1.5">
-                    {new Date(l.timestamp).toLocaleTimeString('en-IN', { hour12: false })}
+                    {parseUtcDate(l.timestamp).toLocaleTimeString('en-IN', { hour12: false, timeZone: 'Asia/Kolkata' })}
                   </span>
                   <span
                     className={`font-bold mr-1.5 ${
@@ -422,7 +423,7 @@ export const AlgosTab: React.FC = () => {
                   {trades.map((t) => (
                     <tr key={t.id} className="border-b border-[#f1f5f9] hover:bg-[#f8fafc]">
                       <td className="p-2 whitespace-nowrap text-[#64748b]">
-                        {new Date(t.entry_time).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                        {parseUtcDate(t.entry_time).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}
                       </td>
                       <td className="p-2 font-semibold text-[#0f172a] whitespace-nowrap">
                         {t.symbol} <span className="text-[10px] text-red-600 font-bold">({t.side})</span>

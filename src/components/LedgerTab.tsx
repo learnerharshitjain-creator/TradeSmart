@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { LedgerItem } from '../types/trading';
 import { Download, FileText, Calendar, Filter, ArrowUpRight, ArrowDownRight } from 'lucide-react';
+import { parseUtcDate } from '../utils/liveApi';
 
 interface LedgerTabProps {
   ledger: LedgerItem[];
@@ -17,7 +18,7 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({ ledger }) => {
     const headers = ['ID', 'Date Time', 'Particulars', 'Voucher Type', 'Debit (INR)', 'Credit (INR)', 'Running Balance (INR)', 'Reference'];
     const rows = filteredEntries.map((e) => [
       e.id,
-      `"${new Date(e.timestamp).toLocaleString('en-IN')}"`,
+      `"${parseUtcDate(e.timestamp).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}"`,
       `"${e.particulars.replace(/"/g, '""')}"`,
       e.voucherType,
       e.debit.toFixed(2),
@@ -102,13 +103,14 @@ export const LedgerTab: React.FC<LedgerTabProps> = ({ ledger }) => {
               {filteredEntries.map((item) => (
                 <tr key={item.id} className="hover:bg-[#f9fbfd] transition-colors">
                   <td className="py-3 px-4 tabular-nums text-[#666] text-[11px] whitespace-nowrap">
-                    {new Date(item.timestamp).toLocaleString('en-IN', {
+                    {parseUtcDate(item.timestamp).toLocaleString('en-IN', {
                       day: '2-digit',
                       month: 'short',
                       year: 'numeric',
                       hour: '2-digit',
                       minute: '2-digit',
                       second: '2-digit',
+                      timeZone: 'Asia/Kolkata',
                     })}
                   </td>
 
