@@ -1744,18 +1744,15 @@ export default function App() {
 
     if (positionId.startsWith('algo_') && !positionId.startsWith('algo_trade_')) {
       const rawId = positionId.slice('algo_'.length);
-      fetch('/api/algo/setup_1_sensex_guppy/squareoff', { method: 'POST' })
-        .then((r) => {
-          if (!r.ok) {
-            return fetch(`/api/positions/${encodeURIComponent(rawId)}/exit`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ percentage }),
-            });
-          }
-          return r;
-        })
-        .catch(() => {});
+      const isSetup2 = (pos.strategyTag || '').toLowerCase().includes('futures');
+      const endpoint = isSetup2
+        ? `/api/positions/${encodeURIComponent(rawId)}/exit`
+        : '/api/algo/setup_1_sensex_guppy/squareoff';
+      fetch(endpoint, {
+        method: 'POST',
+        headers: endpoint.includes('/positions/') ? { 'Content-Type': 'application/json' } : undefined,
+        body: endpoint.includes('/positions/') ? JSON.stringify({ percentage }) : undefined,
+      }).catch(() => {});
       return;
     }
 

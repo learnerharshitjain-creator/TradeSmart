@@ -164,7 +164,13 @@ export const AlgosTab: React.FC = () => {
         {setups.map((s) => {
           const cfg = s.config || {};
           const st = s.state || {};
-          const activeTrade = st.active_trade;
+          const activeTradesList: any[] = Array.isArray(st.active_trades)
+            ? st.active_trades
+            : st.active_trade
+            ? [st.active_trade]
+            : [];
+          const hasActive = activeTradesList.length > 0;
+          const isSetup2 = s.id === 'setup_2_fno_futures';
           const isRunning = Boolean(s.enabled);
           const isEditing = editingId === s.id;
 
@@ -187,7 +193,9 @@ export const AlgosTab: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-xs text-[#64748b] mt-1">
-                    Automated Intraday Option Selling · SENSEX · Auto Risk &amp; Trailing SL Managed
+                    {isSetup2
+                      ? 'Automated Intraday Futures · All F&O Stocks · Auto SL & 1:2 Target Managed'
+                      : 'Automated Intraday Option Selling · SENSEX · Auto Risk & Trailing SL Managed'}
                   </p>
                   <p className="text-[11px] text-[#0284c7] font-medium mt-1">
                     Last Signal: {maskStrategyText(s.last_signal) === '—' ? 'Waiting' : maskStrategyText(s.last_signal)}
@@ -209,7 +217,7 @@ export const AlgosTab: React.FC = () => {
                     <Settings2 className="w-3.5 h-3.5" />
                     Parameters
                   </button>
-                  {activeTrade && (
+                  {hasActive && (
                     <button
                       onClick={() => handleSquareOff(s)}
                       disabled={busyId === s.id}
@@ -255,27 +263,35 @@ export const AlgosTab: React.FC = () => {
                 <div className="bg-[#f8fafc] rounded p-2 border border-[#e2e8f0]">
                   <div className="text-[10px] text-[#64748b] font-semibold">Max Risk / Trade</div>
                   <div className="text-xs font-bold text-[#0f172a] tabular-nums">
-                    ₹{Number(cfg.max_risk_per_trade || 3000).toLocaleString('en-IN')} ({cfg.max_sl_points || 150} pts)
+                    {isSetup2
+                      ? `${cfg.lots_per_trade || 1} Lot / Stock (Max ${cfg.max_open_trades || 3} Open)`
+                      : `₹${Number(cfg.max_risk_per_trade || 3000).toLocaleString('en-IN')} (${cfg.max_sl_points || 150} pts)`}
                   </div>
                 </div>
                 <div className="bg-[#f8fafc] rounded p-2 border border-[#e2e8f0]">
                   <div className="text-[10px] text-[#64748b] font-semibold">Today&apos;s Trades</div>
                   <div className="text-xs font-bold text-[#0f172a] tabular-nums">
-                    {s.daily_trades || 0} (Re-entries: {st.reentries_used || 0}/{cfg.max_reentries || 3})
+                    {isSetup2
+                      ? `${s.daily_trades || 0} / ${cfg.max_trades_per_day || 6} (Open: ${activeTradesList.length})`
+                      : `${s.daily_trades || 0} (Re-entries: ${st.reentries_used || 0}/${cfg.max_reentries || 3})`}
                   </div>
                 </div>
               </div>
 
-              {/* Active Trade Banner */}
-              {activeTrade && (
-                <div className="mt-3 p-2.5 bg-amber-50 border border-amber-200 rounded flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="font-bold text-amber-900">
-                    ACTIVE POSITION: {activeTrade.symbol} · SELL {activeTrade.lots}L ({activeTrade.qty} qty) @ ₹{activeTrade.entry_price}
-                  </div>
-                  <div className="flex items-center gap-3 font-semibold text-amber-800 tabular-nums">
-                    <span>Trailing SL: ₹{activeTrade.active_sl}</span>
-                    <span>Target: ₹{activeTrade.target_price}</span>
-                  </div>
+              {/* Active Trade Banner(s) */}
+              {hasActive && (
+                <div className="mt-3 space-y-2">
+                  {activeTradesList.map((tr: any) => (
+                    <div key={tr.trade_id || tr.symbol} className="p-2.5 bg-amber-50 border border-amber-200 rounded flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="font-bold text-amber-900">
+                        ACTIVE POSITION: {tr.symbol} · {tr.side || 'SELL'} {tr.lots}L ({tr.qty} qty) @ ₹{tr.entry_price}
+                      </div>
+                      <div className="flex items-center gap-3 font-semibold text-amber-800 tabular-nums">
+                        <span>{isSetup2 ? 'SL' : 'Trailing SL'}: ₹{tr.active_sl}</span>
+                        <span>Target: ₹{tr.target_price}</span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
 

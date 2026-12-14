@@ -34,6 +34,9 @@ IST = ZoneInfo("Asia/Kolkata")
 SETUP_1_ID = "setup_1_sensex_guppy"
 SETUP_1_NAME = "Directional Intraday Option selling_Sensex"
 
+SETUP_2_ID = "setup_2_fno_futures"
+SETUP_2_NAME = "F&O Stocks Intraday Futures"
+
 FAST_EMAS = [3, 5, 8, 10, 12, 15]
 SLOW_EMAS = [30, 35, 40, 45, 50, 60]
 
@@ -55,6 +58,20 @@ DEFAULT_SETUP_1_CONFIG: Dict[str, Any] = {
     "max_reentries": 3,
 }
 
+DEFAULT_SETUP_2_CONFIG: Dict[str, Any] = {
+    "capital": 1000000.0,
+    "max_daily_loss": 10000.0,
+    "max_risk_per_trade": 5000.0,
+    "lots_per_trade": 1,
+    "max_open_trades": 3,
+    "max_trades_per_day": 6,
+    "ema_period": 200,
+    "rr_ratio": 2.0,
+    "start_time": "09:18",
+    "last_entry_time": "15:00",
+    "square_off_time": "15:15",
+}
+
 
 def now_ist() -> datetime:
     return datetime.now(IST)
@@ -73,6 +90,18 @@ def calc_option_charges(buy_val: float, sell_val: float) -> float:
     exch = turnover * 0.00035
     sebi = turnover * 0.000001
     stamp = buy_val * 0.00003
+    gst = 0.18 * (brok + exch + sebi)
+    return round(brok + stt + exch + sebi + stamp + gst, 2)
+
+
+def calc_futures_charges(buy_val: float, sell_val: float) -> float:
+    """Realistic NSE Stock Futures intraday charges (Rs 20/order + STT + exchange + SEBI + stamp + GST)."""
+    turnover = buy_val + sell_val
+    brok = 40.0
+    stt = sell_val * 0.0002  # 0.02% on futures sell value
+    exch = turnover * 0.0000188
+    sebi = turnover * 0.000001
+    stamp = buy_val * 0.00002
     gst = 0.18 * (brok + exch + sebi)
     return round(brok + stt + exch + sebi + stamp + gst, 2)
 
@@ -241,6 +270,7 @@ class AlgoManager:
         self._get_feed = live_feed_getter
         self._lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
+        self._scanner_thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
         self._last_eval_ts = 0.0
         self.ensure_default_setups()
@@ -265,13 +295,33 @@ class AlgoManager:
                 daily_trades=0,
                 last_signal="Initialized · Ready to deploy",
             )
+        if not get_algo_config(SETUP_2_ID):
+            upsert_algo_config(
+                setup_id=SETUP_2_ID,
+                name=SETUP_2_NAME,
+                enabled=0,
+                status="STOPPED",
+                config=DEFAULT_SETUP_2_CONFIG,
+                state={
+                    "active_trades": [],
+                    "traded_candles": {},
+                    "last_scan_at": None,
+                    "scanned_count": 0,
+                    "trade_date": now_ist().date().isoformat(),
+                },
+                daily_pnl=0.0,
+                daily_trades=0,
+                last_signal="Initialized · Ready to deploy",
+            )
 
     def start_background_loop(self) -> None:
-        if self._thread and self._thread.is_alive():
-            return
         self._stop_event.clear()
-        self._thread = threading.Thread(target=self._run_loop, daemon=True)
-        self._thread.start()
+        if not (self._thread and self._thread.is_alive()):
+            self._thread = threading.Thread(target=self._run_loop, daemon=True)
+            self._thread.start()
+        if not (self._scanner_thread and self._scanner_thread.is_alive()):
+            self._scanner_thread = threading.Thread(target=self._run_setup_2_scanner, daemon=True)
+            self._scanner_thread.start()
 
     def start_setup(self, setup_id: str) -> Dict[str, Any]:
         cfg = get_algo_config(setup_id)
@@ -307,9 +357,17 @@ class AlgoManager:
         if not cfg:
             raise ValueError(f"Unknown setup: {setup_id}")
         state = cfg.get("state") or {}
+        feed = self._get_feed("HARSHIT")
+        if setup_id == SETUP_2_ID:
+            for trade in list(state.get("active_trades") or []):
+                q = feed.quotes.get(trade["symbol"], {})
+                exit_p = float(q.get("ltp") or trade["entry_price"])
+                cfg = get_algo_config(setup_id) or cfg
+                self._close_setup_2_trade(cfg, trade["trade_id"], exit_p, reason)
+            return get_algo_config(setup_id) or cfg
+
         trade = state.get("active_trade")
         if trade:
-            feed = self._get_feed("HARSHIT")
             q = feed.quotes.get(trade["symbol"], {})
             exit_p = float(q.get("ltp") or trade["entry_price"])
             self._close_active_trade(cfg, exit_p, reason)
@@ -331,6 +389,8 @@ class AlgoManager:
                 continue
             if cfg["id"] == SETUP_1_ID:
                 self._tick_setup_1(cfg)
+            elif cfg["id"] == SETUP_2_ID:
+                self._tick_setup_2(cfg)
 
     def _reset_daily_if_new_day(self, cfg: Dict[str, Any], today_str: str) -> Dict[str, Any]:
         state = cfg.get("state") or {}
@@ -656,3 +716,356 @@ class AlgoManager:
             f"ENTRY SELL {lots}L ({qty}) {opt_sym} @ ₹{opt_ltp} | SL ₹{initial_sl} ({sl_pts:.1f} pts) | Target ₹{target_price} | {entry_reason}",
             {"trade_id": trade_id, "vwap": vwap},
         )
+
+    # ------------------------------------------------------------------
+    # Setup 2: F&O Stocks Intraday Futures (3m 200-EMA Crossover)
+    # ------------------------------------------------------------------
+    def _reset_daily_setup_2(self, cfg: Dict[str, Any], today_str: str) -> Dict[str, Any]:
+        state = cfg.get("state") or {}
+        if state.get("trade_date") != today_str:
+            state["trade_date"] = today_str
+            state["traded_candles"] = {}
+            state["scanned_count"] = 0
+            cfg = upsert_algo_config(
+                setup_id=cfg["id"],
+                name=cfg["name"],
+                status="RUNNING" if cfg.get("enabled") else "STOPPED",
+                state=state,
+                daily_pnl=0.0,
+                daily_trades=0,
+                last_signal=f"New trading day {today_str} · Daily counters reset",
+            )
+        return cfg
+
+    def _close_setup_2_trade(self, cfg: Dict[str, Any], trade_id: str, exit_price: float, reason: str) -> None:
+        state = cfg.get("state") or {}
+        trades = list(state.get("active_trades") or [])
+        trade = next((t for t in trades if t.get("trade_id") == trade_id), None)
+        if not trade:
+            return
+
+        sym = trade["symbol"]
+        qty = int(trade["qty"])
+        entry_p = float(trade["entry_price"])
+        side = str(trade.get("side") or "BUY").upper()
+        exit_tx = "SELL" if side == "BUY" else "BUY"
+
+        res = execute_algo_paper_order(
+            symbol=sym,
+            exchange=trade.get("exchange", "NFO"),
+            transaction_type=exit_tx,
+            quantity=qty,
+            price=exit_price,
+            strategy_tag=cfg["name"],
+            lot_size=int(trade.get("lot_size", 1)),
+            reason=reason,
+        )
+        buy_val = entry_p * qty if side == "BUY" else exit_price * qty
+        sell_val = exit_price * qty if side == "BUY" else entry_p * qty
+        charges = calc_futures_charges(buy_val, sell_val)
+        journal = record_trade_exit(
+            trade_id=trade_id,
+            exit_price=exit_price,
+            exit_reason=reason,
+            charges=charges,
+            final_sl=float(trade["active_sl"]),
+        )
+        gross = (exit_price - entry_p) * qty if side == "BUY" else (entry_p - exit_price) * qty
+        net_pnl = float((journal or {}).get("net_pnl") or (gross - charges))
+        new_daily_pnl = round(float(cfg.get("daily_pnl") or 0.0) + net_pnl, 2)
+
+        state["active_trades"] = [t for t in trades if t.get("trade_id") != trade_id]
+        max_loss = float((cfg.get("config") or {}).get("max_daily_loss", 10000.0))
+        new_status = "DAILY_LIMIT_HIT" if new_daily_pnl <= -abs(max_loss) else cfg["status"]
+        new_enabled = 0 if new_daily_pnl <= -abs(max_loss) else cfg["enabled"]
+
+        upsert_algo_config(
+            setup_id=cfg["id"],
+            name=cfg["name"],
+            enabled=new_enabled,
+            status=new_status,
+            state=state,
+            daily_pnl=new_daily_pnl,
+            last_signal=f"Exited {sym} @ ₹{exit_price} ({reason}) · Net P&L: ₹{net_pnl:+,.2f}",
+        )
+        add_algo_log(
+            cfg["id"],
+            "TRADE",
+            f"EXIT {exit_tx} {qty} {sym} @ ₹{exit_price} | Reason: {reason} | Net P&L: ₹{net_pnl:+,.2f}",
+            {"trade_id": trade_id, "net_pnl": net_pnl, "order_id": res["order_id"]},
+        )
+        if new_daily_pnl <= -abs(max_loss):
+            add_algo_log(cfg["id"], "WARN", f"Daily max loss ₹{max_loss:,.0f} breached (P&L ₹{new_daily_pnl:,.2f}). Setup paused for today.")
+
+    def _tick_setup_2(self, cfg: Dict[str, Any]) -> None:
+        now = now_ist()
+        if now.weekday() >= 5:
+            return
+        today_str = now.date().isoformat()
+        cfg = self._reset_daily_setup_2(cfg, today_str)
+        c = {**DEFAULT_SETUP_2_CONFIG, **(cfg.get("config") or {})}
+        state = cfg.get("state") or {}
+
+        mins_now = now.hour * 60 + now.minute
+        start_m = _hhmm_to_minutes(c["start_time"])
+        sq_m = _hhmm_to_minutes(c["square_off_time"])
+        if mins_now < start_m:
+            return
+
+        feed = self._get_feed("HARSHIT")
+        if not feed.connected:
+            try:
+                bcfg = get_broker_config("HARSHIT")
+                if (bcfg.get("active_broker") or "angelone") == "angelone":
+                    feed.connect("angelone")
+                    add_algo_log(cfg["id"], "INFO", "Auto-connected Angel One SmartAPI via TOTP")
+            except Exception as e:
+                add_algo_log(cfg["id"], "WARN", f"Waiting for Angel One feed connection: {e}")
+            if not feed.connected:
+                return
+
+        if float(cfg.get("daily_pnl") or 0.0) <= -abs(float(c["max_daily_loss"])):
+            upsert_algo_config(
+                setup_id=cfg["id"], name=cfg["name"], enabled=0, status="DAILY_LIMIT_HIT",
+                last_signal="Daily loss limit reached — paused for today"
+            )
+            return
+
+        active_trades = list(state.get("active_trades") or [])
+        if not active_trades:
+            return
+
+        # Ensure active Futures symbols are subscribed for live LTP
+        missing_subs = [t["symbol"] for t in active_trades if t["symbol"] not in feed.universe]
+        if missing_subs:
+            try:
+                feed.subscribe(missing_subs)
+            except Exception:
+                pass
+
+        # 15:15 Auto square-off
+        if mins_now >= sq_m:
+            for t in active_trades:
+                q = feed.quotes.get(t["symbol"], {})
+                exit_p = float(q.get("ltp") or t["entry_price"])
+                cfg = get_algo_config(cfg["id"]) or cfg
+                self._close_setup_2_trade(cfg, t["trade_id"], exit_p, "MIS_AUTO_SQUAREOFF_1515")
+            return
+
+        # Monitor SL & 1:2 Target using live quotes
+        for t in active_trades:
+            sym = t["symbol"]
+            ltp = float((feed.quotes.get(sym) or {}).get("ltp") or 0.0)
+            if ltp <= 0:
+                continue
+            side = str(t.get("side") or "BUY").upper()
+            sl = float(t["active_sl"])
+            tgt = float(t["target_price"])
+            if side == "BUY":
+                if ltp <= sl:
+                    cfg = get_algo_config(cfg["id"]) or cfg
+                    self._close_setup_2_trade(cfg, t["trade_id"], ltp, "SL_HIT")
+                elif ltp >= tgt:
+                    cfg = get_algo_config(cfg["id"]) or cfg
+                    self._close_setup_2_trade(cfg, t["trade_id"], ltp, "TARGET_HIT")
+            else:
+                if ltp >= sl:
+                    cfg = get_algo_config(cfg["id"]) or cfg
+                    self._close_setup_2_trade(cfg, t["trade_id"], ltp, "SL_HIT")
+                elif ltp <= tgt:
+                    cfg = get_algo_config(cfg["id"]) or cfg
+                    self._close_setup_2_trade(cfg, t["trade_id"], ltp, "TARGET_HIT")
+
+    def _run_setup_2_scanner(self) -> None:
+        """Dedicated background scanner for Setup 2 across all F&O Futures."""
+        while not self._stop_event.is_set():
+            try:
+                cfg = get_algo_config(SETUP_2_ID)
+                if cfg and cfg.get("enabled"):
+                    self._scan_setup_2_once(cfg)
+            except Exception as e:
+                add_algo_log(SETUP_2_ID, "ERROR", f"Scanner error: {e}")
+            time.sleep(10)
+
+    def _scan_setup_2_once(self, cfg: Dict[str, Any]) -> None:
+        now = now_ist()
+        if now.weekday() >= 5:
+            return
+        c = {**DEFAULT_SETUP_2_CONFIG, **(cfg.get("config") or {})}
+        mins_now = now.hour * 60 + now.minute
+        start_m = _hhmm_to_minutes(c["start_time"])
+        last_entry_m = _hhmm_to_minutes(c["last_entry_time"])
+        if mins_now < start_m or mins_now >= last_entry_m:
+            return
+
+        feed = self._get_feed("HARSHIT")
+        if not feed.connected:
+            return
+
+        state = cfg.get("state") or {}
+        active_trades = list(state.get("active_trades") or [])
+        if len(active_trades) >= int(c["max_open_trades"]):
+            return
+        if int(cfg.get("daily_trades") or 0) >= int(c["max_trades_per_day"]):
+            return
+
+        fno_list = feed.get_fno_futures_universe()
+        if not fno_list:
+            return
+
+        ema_period = int(c.get("ema_period", 200))
+        rr_ratio = float(c.get("rr_ratio", 2.0))
+        lots = int(c.get("lots_per_trade", 1))
+        scanned = 0
+
+        for meta in fno_list:
+            if self._stop_event.is_set():
+                return
+            now = now_ist()
+            if (now.hour * 60 + now.minute) >= last_entry_m:
+                break
+
+            # Refresh config periodically so Stop Algo / max_open_trades takes effect immediately
+            if scanned % 10 == 0:
+                cfg = get_algo_config(SETUP_2_ID) or cfg
+                if not cfg.get("enabled"):
+                    return
+                state = cfg.get("state") or {}
+                active_trades = list(state.get("active_trades") or [])
+                if len(active_trades) >= int(c["max_open_trades"]) or int(cfg.get("daily_trades") or 0) >= int(c["max_trades_per_day"]):
+                    return
+
+            sym = meta["symbol"]
+            scanned += 1
+            if any(t.get("symbol") == sym for t in active_trades):
+                continue
+
+            candles = feed.get_historical_candles(sym, interval="3m", days=5, meta_override=meta)
+            if len(candles) < ema_period + 4:
+                continue
+
+            closed = candles[:-1]  # Strictly closed 3-min candles
+            closes = [float(x["close"]) for x in closed]
+            emas = compute_ema_series(closes, ema_period)
+            prev_close, curr_close = closes[-2], closes[-1]
+            prev_ema, curr_ema = emas[-2], emas[-1]
+            prev_candle = closed[-2]
+            signal_candle_time = str(closed[-1].get("time", ""))
+
+            traded_candles = state.get("traded_candles") or {}
+            if traded_candles.get(sym) == signal_candle_time:
+                continue
+
+            side: Optional[str] = None
+            if prev_close <= prev_ema and curr_close > curr_ema:
+                side = "BUY"
+            elif prev_close >= prev_ema and curr_close < curr_ema:
+                side = "SELL"
+
+            if not side:
+                continue
+
+            # Subscribe so we get live LTP for execution and SL/Target tracking
+            try:
+                feed.subscribe([sym])
+            except Exception:
+                pass
+
+            live_ltp = float((feed.quotes.get(sym) or {}).get("ltp") or curr_close)
+            if live_ltp <= 0:
+                live_ltp = curr_close
+
+            if side == "BUY":
+                sl_price = round(float(prev_candle["low"]), 2)
+                sl_pts = round(live_ltp - sl_price, 2)
+                if sl_pts <= 0:
+                    continue
+                target_price = round(live_ltp + rr_ratio * sl_pts, 2)
+                entry_reason = f"Signal Entry (Long) @ ₹{live_ltp}"
+            else:
+                sl_price = round(float(prev_candle["high"]), 2)
+                sl_pts = round(sl_price - live_ltp, 2)
+                if sl_pts <= 0:
+                    continue
+                target_price = round(live_ltp - rr_ratio * sl_pts, 2)
+                entry_reason = f"Signal Entry (Short) @ ₹{live_ltp}"
+
+            lot_size = int(meta.get("lot") or 1)
+            qty = lots * lot_size
+
+            # Re-fetch latest cfg right before placing order
+            cfg = get_algo_config(SETUP_2_ID) or cfg
+            if not cfg.get("enabled"):
+                return
+            state = cfg.get("state") or {}
+            active_trades = list(state.get("active_trades") or [])
+            if len(active_trades) >= int(c["max_open_trades"]):
+                return
+
+            res = execute_algo_paper_order(
+                symbol=sym,
+                exchange="NFO",
+                transaction_type=side,
+                quantity=qty,
+                price=live_ltp,
+                strategy_tag=cfg["name"],
+                lot_size=lot_size,
+                reason=entry_reason,
+            )
+            trade_id = res["order_id"]
+            record_trade_entry(
+                trade_id=trade_id,
+                setup_id=cfg["id"],
+                setup_name=cfg["name"],
+                symbol=sym,
+                exchange="NFO",
+                side=side,
+                qty=qty,
+                lots=lots,
+                entry_price=live_ltp,
+                initial_sl=sl_price,
+                target_price=target_price,
+                entry_reason=entry_reason,
+            )
+
+            active_trades.append({
+                "trade_id": trade_id,
+                "symbol": sym,
+                "exchange": "NFO",
+                "side": side,
+                "qty": qty,
+                "lots": lots,
+                "lot_size": lot_size,
+                "entry_price": live_ltp,
+                "initial_sl": sl_price,
+                "active_sl": sl_price,
+                "target_price": target_price,
+                "entry_time": now.isoformat(),
+            })
+            traded_candles[sym] = signal_candle_time
+            state["active_trades"] = active_trades
+            state["traded_candles"] = traded_candles
+            state["last_scan_at"] = now.isoformat()
+            state["scanned_count"] = scanned
+            daily_trades = int(cfg.get("daily_trades") or 0) + 1
+
+            upsert_algo_config(
+                setup_id=cfg["id"],
+                name=cfg["name"],
+                state=state,
+                daily_trades=daily_trades,
+                last_signal=f"{side} {lots}L {sym} @ ₹{live_ltp} | SL ₹{sl_price} | Tgt ₹{target_price}",
+            )
+            add_algo_log(
+                cfg["id"],
+                "TRADE",
+                f"ENTRY {side} {lots}L ({qty}) {sym} @ ₹{live_ltp} | SL ₹{sl_price} ({sl_pts:.1f} pts) | Target ₹{target_price} | {entry_reason}",
+                {"trade_id": trade_id},
+            )
+
+        # Update scan progress
+        cfg = get_algo_config(SETUP_2_ID) or cfg
+        state = cfg.get("state") or {}
+        state["last_scan_at"] = now_ist().isoformat()
+        state["scanned_count"] = scanned
+        upsert_algo_config(setup_id=cfg["id"], name=cfg["name"], state=state)

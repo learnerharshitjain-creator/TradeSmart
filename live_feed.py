@@ -379,10 +379,10 @@ class LiveFeed:
     # ------------------------------------------------------------------
     # Quotes
     # ------------------------------------------------------------------
-    def _throttle(self) -> None:
+    def _throttle(self, min_gap: float = MIN_REQUEST_GAP) -> None:
         gap = time.time() - self._last_req
-        if gap < MIN_REQUEST_GAP:
-            time.sleep(MIN_REQUEST_GAP - gap)
+        if gap < min_gap:
+            time.sleep(min_gap - gap)
         self._last_req = time.time()
 
     def _fetch_batch(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -646,14 +646,48 @@ class LiveFeed:
             self.last_update = time.time()
             self.error = None
 
+    def get_fno_futures_universe(self) -> List[Dict[str, Any]]:
+        """Returns nearest active expiry FUTSTK contracts for all F&O stocks in scrip master."""
+        today = now_ist().date()
+        by_name: Dict[str, List[Dict[str, Any]]] = {}
+        for r in self.master:
+            if (
+                r.get("exch_seg") == "NFO"
+                and r.get("instrumenttype") == "FUTSTK"
+                and r.get("_expiry")
+                and r["_expiry"] >= today
+                and "NSETEST" not in str(r.get("name", ""))
+            ):
+                by_name.setdefault(r["name"], []).append(r)
+
+        out: List[Dict[str, Any]] = []
+        for name in sorted(by_name.keys()):
+            rows = sorted(by_name[name], key=lambda x: x["_expiry"])
+            chosen = rows[0]
+            out.append({
+                "symbol": chosen["symbol"],
+                "name": chosen["symbol"],
+                "token": chosen["token"],
+                "exch": "NFO",
+                "exchange": "NSE",
+                "segment": "NSE_FO",
+                "type": "FUT",
+                "lot": int(chosen.get("lotsize") or 1),
+                "underlying": name,
+                "strike": None,
+                "expiry": chosen["_expiry"].isoformat(),
+            })
+        return out
+
     def get_historical_candles(
         self,
         symbol: str,
         interval: str = "3m",
         days: int = 3,
+        meta_override: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Unified historical candle fetcher for Angel One SmartAPI & Zerodha Kite (with TTL cache & rate-limit guard)."""
-        meta = self.universe.get(symbol)
+        meta = meta_override or self.universe.get(symbol)
         if not meta:
             return []
 
@@ -711,7 +745,7 @@ class LiveFeed:
             }
             try:
                 with self._api_lock:
-                    self._throttle()
+                    self._throttle(0.55)
                     try:
                         resp = self.smart.getCandleData(payload)
                     finally:
