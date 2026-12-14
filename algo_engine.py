@@ -963,18 +963,18 @@ class AlgoManager:
 
             cached_hist = self._setup2_history.get(chart_sym)
             if not cached_hist:
-                candles = feed.get_historical_candles(chart_sym, interval="3m", days=15, meta_override=chart_meta)
+                candles = feed.get_historical_candles(chart_sym, interval="3m", days=20, meta_override=chart_meta)
                 if not candles:
-                    candles = feed.get_historical_candles(chart_sym, interval="3m", days=10, meta_override=chart_meta)
+                    candles = feed.get_historical_candles(chart_sym, interval="3m", days=15, meta_override=chart_meta)
                 if candles:
-                    self._setup2_history[chart_sym] = candles
+                    self._setup2_history[chart_sym] = candles[-2000:]
             else:
                 recent = feed.get_historical_candles(chart_sym, interval="3m", days=1, meta_override=chart_meta)
                 if recent:
                     by_t = {x["time"]: x for x in cached_hist}
                     for x in recent:
                         by_t[x["time"]] = x
-                    candles = [by_t[t] for t in sorted(by_t.keys())][-1500:]
+                    candles = [by_t[t] for t in sorted(by_t.keys())][-2000:]
                     self._setup2_history[chart_sym] = candles
                 else:
                     candles = cached_hist
@@ -1022,14 +1022,16 @@ class AlgoManager:
                 is_recent = True
 
             if is_recent and traded_candles.get(sym) != cand_time:
-                if p_close <= p_ema and c_close > c_ema:
-                    pts = round(c_close - float(p_candle["low"]), 2)
+                p_low = float(p_candle["low"])
+                p_high = float(p_candle["high"])
+                if p_close <= p_ema and c_close > c_ema and p_low < p_ema:
+                    pts = round(c_close - p_low, 2)
                     if pts > 0:
                         side = "BUY"
                         sl_pts = pts
                         signal_candle_time = cand_time
-                elif p_close >= p_ema and c_close < c_ema:
-                    pts = round(float(p_candle["high"]) - c_close, 2)
+                elif p_close >= p_ema and c_close < c_ema and p_high > p_ema:
+                    pts = round(p_high - c_close, 2)
                     if pts > 0:
                         side = "SELL"
                         sl_pts = pts
