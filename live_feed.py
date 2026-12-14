@@ -106,6 +106,9 @@ class LiveFeed:
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._last_req = 0.0
+        self._api_lock = threading.Lock()
+        self._candle_cache: Dict[tuple, tuple] = {}
+        self._candle_cooldown_until: float = 0.0
 
     # ------------------------------------------------------------------
     # Login & Credentials
@@ -386,10 +389,14 @@ class LiveFeed:
         by_exch: Dict[str, List[str]] = {}
         for it in items:
             by_exch.setdefault(it["exch"], []).append(it["token"])
-        self._throttle()
-        if not hasattr(self.smart, "getMarketData"):
-            raise RuntimeError("Installed smartapi-python is too old (no getMarketData). Upgrade it.")
-        res = self.smart.getMarketData("FULL", by_exch)
+        with self._api_lock:
+            self._throttle()
+            if not hasattr(self.smart, "getMarketData"):
+                raise RuntimeError("Installed smartapi-python is too old (no getMarketData). Upgrade it.")
+            try:
+                res = self.smart.getMarketData("FULL", by_exch)
+            finally:
+                self._last_req = time.time()
         if not res or not res.get("status"):
             raise RuntimeError(f"Quote error: {(res or {}).get('message', 'unknown')}")
         return (res.get("data") or {}).get("fetched", []) or []
@@ -645,10 +652,22 @@ class LiveFeed:
         interval: str = "3m",
         days: int = 3,
     ) -> List[Dict[str, Any]]:
-        """Unified historical candle fetcher for Angel One SmartAPI & Zerodha Kite."""
+        """Unified historical candle fetcher for Angel One SmartAPI & Zerodha Kite (with TTL cache & rate-limit guard)."""
         meta = self.universe.get(symbol)
         if not meta:
             return []
+
+        cache_key = (symbol, interval, days)
+        ttl = 18.0 if interval == "1m" else 45.0
+        now_ts = time.time()
+        cached = self._candle_cache.get(cache_key)
+        if cached:
+            cached_ts, cached_rows = cached
+            if (now_ts - cached_ts) < ttl or now_ts < self._candle_cooldown_until:
+                return cached_rows
+        elif now_ts < self._candle_cooldown_until:
+            return []
+
         now_dt = now_ist()
         from_dt = now_dt - timedelta(days=days)
 
@@ -659,9 +678,13 @@ class LiveFeed:
                 return []
             imap = {"1m": "minute", "3m": "3minute", "5m": "5minute", "15m": "15minute", "1d": "day"}
             k_interval = imap.get(interval, "3minute")
-            self._throttle()
-            raw = self.kite.historical_data(inst_tok, from_dt.replace(tzinfo=None), now_dt.replace(tzinfo=None), k_interval)
-            return [
+            with self._api_lock:
+                self._throttle()
+                try:
+                    raw = self.kite.historical_data(inst_tok, from_dt.replace(tzinfo=None), now_dt.replace(tzinfo=None), k_interval)
+                finally:
+                    self._last_req = time.time()
+            rows_out = [
                 {
                     "time": c["date"].isoformat() if hasattr(c["date"], "isoformat") else str(c["date"]),
                     "open": float(c["open"]),
@@ -672,6 +695,9 @@ class LiveFeed:
                 }
                 for c in (raw or [])
             ]
+            if rows_out:
+                self._candle_cache[cache_key] = (time.time(), rows_out)
+            return rows_out
 
         if self.broker == "angelone" and self.smart:
             imap = {"1m": "ONE_MINUTE", "3m": "THREE_MINUTE", "5m": "FIVE_MINUTE", "15m": "FIFTEEN_MINUTE", "1d": "ONE_DAY"}
@@ -683,12 +709,32 @@ class LiveFeed:
                 "fromdate": from_dt.strftime("%Y-%m-%d %H:%M"),
                 "todate": now_dt.strftime("%Y-%m-%d %H:%M"),
             }
-            self._throttle()
-            resp = self.smart.getCandleData(payload)
+            try:
+                with self._api_lock:
+                    self._throttle()
+                    try:
+                        resp = self.smart.getCandleData(payload)
+                    finally:
+                        self._last_req = time.time()
+            except Exception as e:
+                msg = str(e).lower()
+                if "access rate" in msg or "rate" in msg or "429" in msg:
+                    self._candle_cooldown_until = time.time() + 20.0
+                    if cached:
+                        return cached[1]
+                    return []
+                raise
+
             if not resp or not resp.get("status"):
-                return []
+                err_msg = str((resp or {}).get("message", "")).lower()
+                if "access rate" in err_msg or "rate" in err_msg:
+                    self._candle_cooldown_until = time.time() + 20.0
+                    if cached:
+                        return cached[1]
+                return cached[1] if cached else []
+
             rows = resp.get("data") or []
-            return [
+            rows_out = [
                 {
                     "time": str(r[0]),
                     "open": float(r[1]),
@@ -699,6 +745,9 @@ class LiveFeed:
                 }
                 for r in rows
             ]
+            if rows_out:
+                self._candle_cache[cache_key] = (time.time(), rows_out)
+            return rows_out
 
         return []
 
