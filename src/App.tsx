@@ -476,6 +476,108 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [positions, watchlistInstruments, funds, orders, ledger, setups, username]);
 
+  // Sync server-side Algo positions & today's algo trades into Positions tab (strategy-wise)
+  useEffect(() => {
+    let active = true;
+    const inferUnderlying = (sym: string) => {
+      const s = (sym || '').toUpperCase();
+      if (s.startsWith('SENSEX')) return 'SENSEX';
+      if (s.startsWith('BANKEX')) return 'BANKEX';
+      if (s.startsWith('BANKNIFTY')) return 'BANK NIFTY';
+      if (s.startsWith('FINNIFTY')) return 'FINNIFTY';
+      if (s.startsWith('MIDCPNIFTY')) return 'MIDCPNIFTY';
+      if (s.startsWith('NIFTY')) return 'NIFTY 50';
+      return s.split(/\d/)[0] || s;
+    };
+
+    const syncAlgoPositions = async () => {
+      try {
+        const [posRes, trRes] = await Promise.all([
+          fetch('/api/positions'),
+          fetch('/api/trades'),
+        ]);
+        if (!active || !posRes.ok) return;
+        const posData = await posRes.json();
+        const trData = trRes.ok ? await trRes.json() : { trades: [] };
+        const serverOpen: any[] = posData.positions || [];
+        const allTrades: any[] = trData.trades || [];
+
+        const openTradeBySym: Record<string, any> = {};
+        allTrades.forEach((t) => {
+          if (t.status === 'OPEN' && t.symbol) {
+            openTradeBySym[t.symbol] = t;
+          }
+        });
+
+        const mappedOpen: PositionItem[] = serverOpen.map((p) => {
+          const tMatch = openTradeBySym[p.symbol];
+          return {
+            id: `algo_${p.id}`,
+            symbol: p.symbol,
+            exchange: (p.exchange || 'BFO') as any,
+            product: (p.product || 'MIS') as any,
+            quantity: Number(p.quantity || 0),
+            buyAvgPrice: Number(p.buy_avg_price || 0),
+            sellAvgPrice: Number(p.sell_avg_price || 0),
+            lastPrice: Number(p.last_price || 0),
+            unrealizedPnl: Number(p.unrealized_pnl || 0),
+            realizedPnl: 0,
+            strategyTag: p.strategy_tag || (tMatch && tMatch.setup_name) || 'Setup 1',
+            lotSize: Number(p.lot_size || 20),
+            underlying: inferUnderlying(p.symbol),
+            updatedAt: p.updated_at || new Date().toISOString(),
+            change: Number(p.change || 0),
+            pchange: Number(p.pchange || 0),
+            status: 'OPEN',
+            slPrice: tMatch ? Number(tMatch.final_sl || tMatch.initial_sl) : undefined,
+            targetPrice: tMatch ? Number(tMatch.target_price) : undefined,
+          };
+        });
+
+        const mappedClosedToday: PositionItem[] = allTrades
+          .filter((t) => t.status !== 'OPEN' && isTodayIST(t.exit_time || t.entry_time))
+          .map((t) => {
+            const isSell = (t.side || 'SELL').toUpperCase() === 'SELL';
+            return {
+              id: `algo_trade_${t.trade_id}`,
+              symbol: t.symbol,
+              exchange: (t.exchange || 'BFO') as any,
+              product: 'MIS',
+              quantity: 0,
+              buyAvgPrice: isSell ? Number(t.exit_price || 0) : Number(t.entry_price || 0),
+              sellAvgPrice: isSell ? Number(t.entry_price || 0) : Number(t.exit_price || 0),
+              lastPrice: Number(t.exit_price || t.entry_price || 0),
+              unrealizedPnl: 0,
+              realizedPnl: Number(t.net_pnl || 0),
+              strategyTag: t.setup_name || 'Setup 1',
+              lotSize: Number(t.qty || 20) / Math.max(1, Number(t.lots || 1)),
+              underlying: inferUnderlying(t.symbol),
+              updatedAt: t.exit_time || t.entry_time || new Date().toISOString(),
+              exitPrice: Number(t.exit_price || 0),
+              status: 'CLOSED',
+              closedAt: t.exit_time || t.entry_time,
+            };
+          });
+
+        setPositions((prev) => {
+          const manualOnly = prev.filter((p) => !p.id.startsWith('algo_'));
+          const next = [...manualOnly, ...mappedOpen, ...mappedClosedToday];
+          if (JSON.stringify(prev) === JSON.stringify(next)) return prev;
+          return next;
+        });
+      } catch {
+        // ignore transient network errors
+      }
+    };
+
+    syncAlgoPositions();
+    const id = setInterval(syncAlgoPositions, 4000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, []);
+
   // Fast lookup map of live quotes with whitespace normalization
   // Fast lookup map of live quotes with whitespace and contract-key normalization
   const liveQuotesMap = useMemo(() => {
@@ -1639,6 +1741,23 @@ export default function App() {
   const handleExitPosition = (positionId: string, percentage: number) => {
     const pos = positions.find((p) => p.id === positionId);
     if (!pos) return;
+
+    if (positionId.startsWith('algo_') && !positionId.startsWith('algo_trade_')) {
+      const rawId = positionId.slice('algo_'.length);
+      fetch('/api/algo/setup_1_sensex_guppy/squareoff', { method: 'POST' })
+        .then((r) => {
+          if (!r.ok) {
+            return fetch(`/api/positions/${encodeURIComponent(rawId)}/exit`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ percentage }),
+            });
+          }
+          return r;
+        })
+        .catch(() => {});
+      return;
+    }
 
     const totalQty = Math.abs(pos.quantity);
     let exitQty = Math.round((totalQty * (percentage / 100)) / pos.lotSize) * pos.lotSize;

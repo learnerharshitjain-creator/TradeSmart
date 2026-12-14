@@ -383,7 +383,7 @@ class AlgoManager:
         new_daily_pnl = round(float(cfg.get("daily_pnl") or 0.0) + net_pnl, 2)
 
         state["active_trade"] = None
-        if reason == "GUPPY_1M_REVERSAL":
+        if reason in ("GUPPY_1M_REVERSAL", "SIGNAL_REVERSAL"):
             state["pending_reentry_bias"] = trade["bias"]
         else:
             state["pending_reentry_bias"] = None
@@ -487,7 +487,7 @@ class AlgoManager:
                     if trailed_sl < float(active_trade["active_sl"]):
                         active_trade["active_sl"] = trailed_sl
                         update_trade_sl(active_trade["trade_id"], trailed_sl)
-                        add_algo_log(cfg["id"], "INFO", f"Trailing SL tightened to ₹{trailed_sl} (1m VWAP ₹{live_vwap} + 15)")
+                        add_algo_log(cfg["id"], "INFO", f"Trailing SL tightened to ₹{trailed_sl}")
 
             if opt_ltp > 0:
                 if opt_ltp >= float(active_trade["active_sl"]):
@@ -497,12 +497,12 @@ class AlgoManager:
                     self._close_active_trade(cfg, opt_ltp, "TARGET_HIT")
                     return
 
-            # 1m Guppy reversal exit
+            # Signal reversal exit
             if active_trade["bias"] == "BULL" and prev_1m != "BEAR" and curr_1m == "BEAR":
-                self._close_active_trade(cfg, opt_ltp or active_trade["entry_price"], "GUPPY_1M_REVERSAL")
+                self._close_active_trade(cfg, opt_ltp or active_trade["entry_price"], "SIGNAL_REVERSAL")
                 return
             if active_trade["bias"] == "BEAR" and prev_1m != "BULL" and curr_1m == "BULL":
-                self._close_active_trade(cfg, opt_ltp or active_trade["entry_price"], "GUPPY_1M_REVERSAL")
+                self._close_active_trade(cfg, opt_ltp or active_trade["entry_price"], "SIGNAL_REVERSAL")
                 return
 
             state["active_trade"] = active_trade
@@ -517,22 +517,22 @@ class AlgoManager:
         entry_reason = ""
         last_3m_time = str(candles_3m[-2].get("time", ""))
 
-        # Primary 3m Guppy fresh crossover
+        # Primary signal crossover
         if state.get("last_3m_candle_time") != last_3m_time:
             if prev_3m != "BULL" and curr_3m == "BULL":
                 signal_bias = "BULL"
-                entry_reason = f"3m SENSEX Guppy Bullish Cross @ {spot:.2f}"
+                entry_reason = f"Signal Entry (Bullish) @ {spot:.2f}"
                 state["last_3m_candle_time"] = last_3m_time
                 state["reentries_used"] = 0
                 state["pending_reentry_bias"] = None
             elif prev_3m != "BEAR" and curr_3m == "BEAR":
                 signal_bias = "BEAR"
-                entry_reason = f"3m SENSEX Guppy Bearish Cross @ {spot:.2f}"
+                entry_reason = f"Signal Entry (Bearish) @ {spot:.2f}"
                 state["last_3m_candle_time"] = last_3m_time
                 state["reentries_used"] = 0
                 state["pending_reentry_bias"] = None
 
-        # 1m Guppy Re-entry (if 3m trend still aligned & within max_reentries)
+        # Re-entry (if trend still aligned & within max_reentries)
         pending_re = state.get("pending_reentry_bias")
         if (
             not signal_bias
@@ -542,12 +542,12 @@ class AlgoManager:
         ):
             if pending_re == "BULL" and curr_3m == "BULL" and prev_1m != "BULL" and curr_1m == "BULL":
                 signal_bias = "BULL"
-                entry_reason = f"1m Guppy Re-entry (3m Bullish) @ {spot:.2f}"
+                entry_reason = f"Re-entry Signal (Bullish) @ {spot:.2f}"
                 state["reentries_used"] = int(state.get("reentries_used", 0)) + 1
                 state["pending_reentry_bias"] = None
             elif pending_re == "BEAR" and curr_3m == "BEAR" and prev_1m != "BEAR" and curr_1m == "BEAR":
                 signal_bias = "BEAR"
-                entry_reason = f"1m Guppy Re-entry (3m Bearish) @ {spot:.2f}"
+                entry_reason = f"Re-entry Signal (Bearish) @ {spot:.2f}"
                 state["reentries_used"] = int(state.get("reentries_used", 0)) + 1
                 state["pending_reentry_bias"] = None
 
@@ -574,21 +574,21 @@ class AlgoManager:
         opt_ltp = float((feed.quotes.get(opt_sym) or {}).get("ltp") or (opt_1m[-1]["close"] if opt_1m else 0.0))
 
         if vwap is None or opt_ltp <= 0:
-            add_algo_log(cfg["id"], "WARN", f"Skipped {opt_sym}: Missing 1m VWAP or LTP")
+            add_algo_log(cfg["id"], "WARN", f"Skipped {opt_sym}: Missing quote or candle data")
             upsert_algo_config(setup_id=cfg["id"], name=cfg["name"], state=state)
             return
 
-        # Rule: Option MUST be below 1m VWAP
+        # Rule: Option entry filter
         if opt_ltp >= vwap:
-            add_algo_log(cfg["id"], "INFO", f"Skipped {opt_sym}: LTP ₹{opt_ltp} >= 1m VWAP ₹{vwap} (must be below VWAP)")
-            upsert_algo_config(setup_id=cfg["id"], name=cfg["name"], state=state, last_signal=f"Skipped {opt_sym} (above VWAP)")
+            add_algo_log(cfg["id"], "INFO", f"Skipped {opt_sym}: Entry filter not met")
+            upsert_algo_config(setup_id=cfg["id"], name=cfg["name"], state=state, last_signal=f"Skipped {opt_sym} (filter not met)")
             return
 
         initial_sl = round(vwap + float(c["vwap_sl_buffer"]), 2)
         sl_pts = round(initial_sl - opt_ltp, 2)
         if sl_pts > float(c["max_sl_points"]):
-            add_algo_log(cfg["id"], "INFO", f"Skipped {opt_sym}: SL {sl_pts:.1f} pts > max {c['max_sl_points']} pts (LTP ₹{opt_ltp}, VWAP ₹{vwap})")
-            upsert_algo_config(setup_id=cfg["id"], name=cfg["name"], state=state, last_signal=f"Skipped {opt_sym} (SL {sl_pts:.0f} > 150 pts)")
+            add_algo_log(cfg["id"], "INFO", f"Skipped {opt_sym}: SL {sl_pts:.1f} pts > max {c['max_sl_points']} pts")
+            upsert_algo_config(setup_id=cfg["id"], name=cfg["name"], state=state, last_signal=f"Skipped {opt_sym} (SL > {c['max_sl_points']:.0f} pts)")
             return
 
         # Dynamic lot sizing: <= 75 pts SL -> 2 lots (40 qty), else 1 lot (20 qty)

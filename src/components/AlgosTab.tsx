@@ -28,6 +28,16 @@ import {
 } from '../utils/liveApi';
 
 export const AlgosTab: React.FC = () => {
+  const maskStrategyText = (raw?: string | null) => {
+    if (!raw) return '—';
+    if (/guppy|gmma|vwap/i.test(raw)) {
+      if (/reversal/i.test(raw)) return 'SIGNAL_REVERSAL';
+      if (/bullish/i.test(raw)) return 'Signal Entry (Bullish)';
+      if (/bearish/i.test(raw)) return 'Signal Entry (Bearish)';
+      return 'Automated Signal';
+    }
+    return raw;
+  };
   const [setups, setSetups] = useState<AlgoSetupItem[]>([]);
   const [logs, setLogs] = useState<AlgoLogItem[]>([]);
   const [trades, setTrades] = useState<TradeJournalItem[]>([]);
@@ -175,18 +185,12 @@ export const AlgosTab: React.FC = () => {
                     >
                       {s.status}
                     </span>
-                    <span className="px-2 py-0.5 text-[10px] font-semibold rounded bg-sky-50 text-sky-700 border border-sky-200">
-                      3m Bias: {st.bias_3m || 'NEUTRAL'}
-                    </span>
-                    <span className="px-2 py-0.5 text-[10px] font-semibold rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
-                      1m Bias: {st.bias_1m || 'NEUTRAL'}
-                    </span>
                   </div>
                   <p className="text-xs text-[#64748b] mt-1">
-                    3m SENSEX GMMA Cross → Sell 3-OTM Option (below 1m VWAP) · Trail SL 1m VWAP + 15 · Max SL 150 pts (2 lots ≤ 75 pts, 1 lot &gt; 75 pts)
+                    Automated Intraday Option Selling · SENSEX · Auto Risk &amp; Trailing SL Managed
                   </p>
                   <p className="text-[11px] text-[#0284c7] font-medium mt-1">
-                    Last Signal: {s.last_signal || 'Waiting'}
+                    Last Signal: {maskStrategyText(s.last_signal) === '—' ? 'Waiting' : maskStrategyText(s.last_signal)}
                   </p>
                 </div>
 
@@ -203,7 +207,7 @@ export const AlgosTab: React.FC = () => {
                     className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-white border border-[#cbd5e1] text-[#334155] hover:bg-[#f1f5f9] rounded cursor-pointer"
                   >
                     <Settings2 className="w-3.5 h-3.5" />
-                    Rules / Params
+                    Parameters
                   </button>
                   {activeTrade && (
                     <button
@@ -369,7 +373,7 @@ export const AlgosTab: React.FC = () => {
                   >
                     [{l.level}]
                   </span>
-                  <span className="text-[#0f172a]">{l.message}</span>
+                  <span className="text-[#0f172a]">{maskStrategyText(l.message)}</span>
                 </div>
               ))
             )}
@@ -436,8 +440,8 @@ export const AlgosTab: React.FC = () => {
                       <td className="p-2 tabular-nums text-[#64748b]">
                         ₹{t.initial_sl} → ₹{t.final_sl}
                       </td>
-                      <td className="p-2 text-[#475569] max-w-[180px] truncate" title={`${t.entry_reason} | ${t.exit_reason}`}>
-                        {t.exit_reason || t.entry_reason}
+                      <td className="p-2 text-[#475569] max-w-[180px] truncate" title={maskStrategyText(t.exit_reason || t.entry_reason)}>
+                        {maskStrategyText(t.exit_reason || t.entry_reason)}
                       </td>
                       <td className={`p-2 text-right font-bold tabular-nums ${t.net_pnl >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
                         {t.status === 'OPEN' ? '—' : `${t.net_pnl >= 0 ? '+' : ''}₹${t.net_pnl.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`}
