@@ -579,17 +579,18 @@ class AlgoManager:
         last_3m_time = str(candles_3m[-2].get("time", ""))
 
         # Primary signal crossover
+        pending_3m_time: Optional[str] = None
         if state.get("last_3m_candle_time") != last_3m_time:
             if prev_3m != "BULL" and curr_3m == "BULL":
                 signal_bias = "BULL"
                 entry_reason = f"Signal Entry (Bullish) @ {spot:.2f}"
-                state["last_3m_candle_time"] = last_3m_time
+                pending_3m_time = last_3m_time
                 state["reentries_used"] = 0
                 state["pending_reentry_bias"] = None
             elif prev_3m != "BEAR" and curr_3m == "BEAR":
                 signal_bias = "BEAR"
                 entry_reason = f"Signal Entry (Bearish) @ {spot:.2f}"
-                state["last_3m_candle_time"] = last_3m_time
+                pending_3m_time = last_3m_time
                 state["reentries_used"] = 0
                 state["pending_reentry_bias"] = None
 
@@ -630,14 +631,26 @@ class AlgoManager:
             return
 
         opt_sym = meta["symbol"]
-        opt_1m = feed.get_historical_candles(opt_sym, interval="1m", days=1)
+        cd_rem = getattr(feed, "_candle_cooldown_until", 0.0) - time.time()
+        if cd_rem > 0:
+            time.sleep(min(cd_rem + 1.0, 22.0))
+
+        opt_1m = feed.get_historical_candles(opt_sym, interval="1m", days=1, meta_override=meta)
+        if not opt_1m:
+            time.sleep(2.0)
+            opt_1m = feed.get_historical_candles(opt_sym, interval="1m", days=1, meta_override=meta)
+
         vwap = compute_intraday_vwap(opt_1m, today_str)
         opt_ltp = float((feed.quotes.get(opt_sym) or {}).get("ltp") or (opt_1m[-1]["close"] if opt_1m else 0.0))
 
         if vwap is None or opt_ltp <= 0:
-            add_algo_log(cfg["id"], "WARN", f"Skipped {opt_sym}: Missing quote or candle data")
+            # Do NOT lock out last_3m_candle_time on transient missing data so next 8s tick retries
+            add_algo_log(cfg["id"], "WARN", f"Skipped {opt_sym}: Missing quote or candle data (will retry)")
             upsert_algo_config(setup_id=cfg["id"], name=cfg["name"], state=state)
             return
+
+        if pending_3m_time:
+            state["last_3m_candle_time"] = pending_3m_time
 
         # Rule: Option entry filter
         if opt_ltp >= vwap:
