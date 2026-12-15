@@ -1744,10 +1744,11 @@ export default function App() {
 
     if (positionId.startsWith('algo_') && !positionId.startsWith('algo_trade_')) {
       const rawId = positionId.slice('algo_'.length);
-      const isSetup2 = (pos.strategyTag || '').toLowerCase().includes('futures');
-      const endpoint = isSetup2
-        ? `/api/positions/${encodeURIComponent(rawId)}/exit`
-        : '/api/algo/setup_1_sensex_guppy/squareoff';
+      const tag = (pos.strategyTag || '').toLowerCase();
+      const isSetup1 = tag.includes('sensex');
+      const endpoint = isSetup1
+        ? '/api/algo/setup_1_sensex_guppy/squareoff'
+        : `/api/positions/${encodeURIComponent(rawId)}/exit`;
       fetch(endpoint, {
         method: 'POST',
         headers: endpoint.includes('/positions/') ? { 'Content-Type': 'application/json' } : undefined,

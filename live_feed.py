@@ -686,6 +686,74 @@ class LiveFeed:
             })
         return out
 
+    def get_stock_option_strikes(
+        self,
+        underlying: str,
+        spot_price: float,
+        strikes_each_side: int = 8,
+    ) -> List[Dict[str, Any]]:
+        """Returns nearest active expiry OPTSTK CE/PE contracts around spot_price for an F&O stock."""
+        today = now_ist().date()
+        opts = [
+            r for r in self.master
+            if r.get("exch_seg") == "NFO"
+            and r.get("instrumenttype") == "OPTSTK"
+            and r.get("name") == underlying
+            and r.get("_expiry")
+            and r["_expiry"] >= today
+        ]
+        if not opts:
+            return []
+        nearest_exp = min(r["_expiry"] for r in opts)
+        exp_opts = [r for r in opts if r["_expiry"] == nearest_exp]
+        strikes = sorted({round(float(r.get("strike") or 0) / 100.0, 2) for r in exp_opts if float(r.get("strike") or 0) > 0})
+        if not strikes:
+            return []
+        atm_idx = min(range(len(strikes)), key=lambda idx: abs(strikes[idx] - spot_price))
+        lo = max(0, atm_idx - strikes_each_side)
+        hi = min(len(strikes), atm_idx + strikes_each_side + 1)
+        sel_strikes = set(strikes[lo:hi])
+
+        out: List[Dict[str, Any]] = []
+        for r in exp_opts:
+            st = round(float(r.get("strike") or 0) / 100.0, 2)
+            if st not in sel_strikes:
+                continue
+            sym = r.get("symbol", "")
+            opt_type = "CE" if sym.endswith("CE") else ("PE" if sym.endswith("PE") else "")
+            if not opt_type:
+                continue
+            out.append({
+                "symbol": sym,
+                "name": sym,
+                "token": r["token"],
+                "exch": "NFO",
+                "exchange": "NSE",
+                "segment": "NSE_FO",
+                "type": opt_type,
+                "lot": int(r.get("lotsize") or 1),
+                "underlying": underlying,
+                "strike": st,
+                "expiry": nearest_exp.isoformat(),
+            })
+        return out
+
+    def fetch_quotes_raw(self, items: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+        """Batch-fetches FULL market data (LTP, OI, volume) for arbitrary tokens under _api_lock."""
+        if not self.connected or not self.smart or self.broker != "angelone":
+            return {}
+        out: Dict[str, Dict[str, Any]] = {}
+        for i in range(0, len(items), QUOTE_BATCH):
+            batch = items[i:i + QUOTE_BATCH]
+            try:
+                for f in self._fetch_batch(batch):
+                    tok = str(f.get("symbolToken") or "")
+                    if tok:
+                        out[tok] = f
+            except Exception:
+                pass
+        return out
+
     def get_historical_candles(
         self,
         symbol: str,

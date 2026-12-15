@@ -171,6 +171,8 @@ export const AlgosTab: React.FC = () => {
             : [];
           const hasActive = activeTradesList.length > 0;
           const isSetup2 = s.id === 'setup_2_fno_futures';
+          const isSetup3 = s.id === 'setup_3_oi_wall_option_buy';
+          const isMultiTrade = isSetup2 || isSetup3;
           const isRunning = Boolean(s.enabled);
           const isEditing = editingId === s.id;
 
@@ -193,7 +195,9 @@ export const AlgosTab: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-xs text-[#64748b] mt-1">
-                    {isSetup2
+                    {isSetup3
+                      ? 'Automated Intraday Stock Option Buying · All F&O Stocks · 1:1 Partial Book + 1:2 Target'
+                      : isSetup2
                       ? 'Automated Intraday Futures · All F&O Stocks · Auto SL & 1:2 Target Managed'
                       : 'Automated Intraday Option Selling · SENSEX · Auto Risk & Trailing SL Managed'}
                   </p>
@@ -263,15 +267,15 @@ export const AlgosTab: React.FC = () => {
                 <div className="bg-[#f8fafc] rounded p-2 border border-[#e2e8f0]">
                   <div className="text-[10px] text-[#64748b] font-semibold">Max Risk / Trade</div>
                   <div className="text-xs font-bold text-[#0f172a] tabular-nums">
-                    {isSetup2
-                      ? `${cfg.lots_per_trade || 1} Lot / Stock (Max ${cfg.max_open_trades || 3} Open)`
+                    {isMultiTrade
+                      ? `${cfg.lots_per_trade || (isSetup3 ? 2 : 1)} Lot / Stock (Max ${cfg.max_open_trades || 3} Open)`
                       : `₹${Number(cfg.max_risk_per_trade || 3000).toLocaleString('en-IN')} (${cfg.max_sl_points || 150} pts)`}
                   </div>
                 </div>
                 <div className="bg-[#f8fafc] rounded p-2 border border-[#e2e8f0]">
                   <div className="text-[10px] text-[#64748b] font-semibold">Today&apos;s Trades</div>
                   <div className="text-xs font-bold text-[#0f172a] tabular-nums">
-                    {isSetup2
+                    {isMultiTrade
                       ? `${s.daily_trades || 0} / ${cfg.max_trades_per_day || 6} (Open: ${activeTradesList.length})`
                       : `${s.daily_trades || 0} (Re-entries: ${st.reentries_used || 0}/${cfg.max_reentries || 3})`}
                   </div>
@@ -284,11 +288,13 @@ export const AlgosTab: React.FC = () => {
                   {activeTradesList.map((tr: any) => (
                     <div key={tr.trade_id || tr.symbol} className="p-2.5 bg-amber-50 border border-amber-200 rounded flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="font-bold text-amber-900">
-                        ACTIVE POSITION: {tr.symbol} · {tr.side || 'SELL'} {tr.lots}L ({tr.qty} qty) @ ₹{tr.entry_price}
+                        ACTIVE POSITION: {tr.symbol} · {tr.side || 'SELL'} {tr.lots}L ({tr.remaining_qty || tr.qty} qty) @ ₹{tr.entry_price}
+                        {tr.partial_booked && <span className="ml-2 px-1.5 py-0.5 text-[10px] bg-emerald-100 text-emerald-800 rounded">1:1 Booked · Risk-Free</span>}
                       </div>
                       <div className="flex items-center gap-3 font-semibold text-amber-800 tabular-nums">
-                        <span>{isSetup2 ? 'SL' : 'Trailing SL'}: ₹{tr.active_sl}</span>
-                        <span>Target: ₹{tr.target_price}</span>
+                        <span>{isMultiTrade ? 'SL' : 'Trailing SL'}: ₹{tr.active_sl}</span>
+                        {tr.target1_price && !tr.partial_booked && <span>T1 (1:1): ₹{tr.target1_price}</span>}
+                        <span>{tr.target1_price ? 'T2 (1:2)' : 'Target'}: ₹{tr.target_price}</span>
                       </div>
                     </div>
                   ))}
