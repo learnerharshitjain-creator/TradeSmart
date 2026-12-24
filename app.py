@@ -939,15 +939,16 @@ def get_positions():
     conn.close()
 
     total_unrealized = 0.0
-    missing_syms = [p["symbol"] for p in positions if p["symbol"] not in market_feed.universe]
-    if missing_syms and market_feed.connected:
+    feed = get_user_live_feed("HARSHIT")
+    missing_syms = [p["symbol"] for p in positions if p["symbol"] not in feed.universe]
+    if missing_syms and feed.connected:
         try:
-            market_feed.subscribe(missing_syms)
+            feed.subscribe(missing_syms)
         except Exception:
             pass
     for p in positions:
         sym = p["symbol"]
-        quote = market_feed.quotes.get(sym, {})
+        quote = feed.quotes.get(sym, {}) or market_feed.quotes.get(sym, {})
         ltp = quote.get("ltp", p["last_price"])
         p["last_price"] = ltp
         p["change"] = quote.get("change", 0.0)

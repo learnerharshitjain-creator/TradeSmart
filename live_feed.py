@@ -7,6 +7,7 @@ Angel One SmartAPI live market feed.
 - Real LTP / OHLC / prev close / volume / market depth come from the SmartAPI quote endpoint.
 """
 
+import gc
 import os
 import threading
 import time
@@ -256,67 +257,81 @@ class LiveFeed:
             self.master = LiveFeed.master
             return
 
-        cache_file = os.path.join(os.path.dirname(__file__), "scrip_master_cache.json")
-        raw_data = None
+        with _master_lock:
+            if LiveFeed.master:
+                self.master = LiveFeed.master
+                return
 
-        # 1. Use local cached scrip master ONLY if fresh (< 12 hours old)
-        cache_is_fresh = os.path.exists(cache_file) and (time.time() - os.path.getmtime(cache_file) < 12 * 3600)
-        if cache_is_fresh:
-            try:
-                with open(cache_file, "r", encoding="utf-8") as f:
-                    raw_data = json.load(f)
-            except Exception as e:
-                print(f"[LiveFeed] Cache load error: {e}")
-                raw_data = None
+            cache_file = os.path.join(os.path.dirname(__file__), "scrip_master_cache.json")
+            raw_data = None
 
-        # 2. If missing or stale (> 12h), download fresh scrip master from Angel One
-        if not raw_data:
-            try:
-                print("[LiveFeed] Fetching fresh Angel One scrip master from network...")
-                r = requests.get(SCRIP_MASTER_URL, timeout=30)
-                r.raise_for_status()
-                raw_data = r.json()
+            # 1. Use local cached scrip master ONLY if fresh (< 12 hours old)
+            cache_is_fresh = os.path.exists(cache_file) and (time.time() - os.path.getmtime(cache_file) < 12 * 3600)
+            if cache_is_fresh:
                 try:
-                    with open(cache_file, "w", encoding="utf-8") as f:
-                        json.dump(raw_data, f)
+                    with open(cache_file, "r", encoding="utf-8") as f:
+                        raw_data = json.load(f)
+                except Exception as e:
+                    print(f"[LiveFeed] Cache load error: {e}")
+                    raw_data = None
+
+            # 2. If missing or stale (> 12h), download fresh scrip master from Angel One
+            downloaded_fresh = False
+            if not raw_data:
+                try:
+                    print("[LiveFeed] Fetching fresh Angel One scrip master from network...")
+                    r = requests.get(SCRIP_MASTER_URL, timeout=30)
+                    r.raise_for_status()
+                    raw_data = r.json()
+                    downloaded_fresh = True
+                except Exception as e:
+                    print(f"[LiveFeed] Warning: Failed to download scrip master ({e}). Falling back to local cache.")
+                    if os.path.exists(cache_file):
+                        try:
+                            with open(cache_file, "r", encoding="utf-8") as f:
+                                raw_data = json.load(f)
+                        except Exception:
+                            raw_data = []
+                    else:
+                        raw_data = []
+
+            if not raw_data or not isinstance(raw_data, list):
+                self.master = []
+                return
+
+            rows = []
+            for it in raw_data:
+                exch = it.get("exch_seg")
+                itype = it.get("instrumenttype")
+                name = it.get("name", "")
+                if "TEST" in name or name.startswith("0"):
+                    continue
+
+                # Keep all Indices & F&O Stocks options and futures
+                if exch in ("NFO", "BFO") and itype in ("OPTIDX", "FUTIDX", "OPTSTK", "FUTSTK"):
+                    exp = _parse_expiry(it.get("expiry", ""))
+                    if exp is None:
+                        continue
+                    it["_expiry"] = exp
+                    rows.append(it)
+                # Also keep NSE cash equity stocks for spot lookup / trading (e.g. RELIANCE-EQ)
+                elif exch == "NSE" and (not itype or itype == "") and it.get("symbol", "").endswith("-EQ"):
+                    rows.append(it)
+
+            del raw_data
+            gc.collect()
+
+            if downloaded_fresh and rows:
+                try:
+                    tmp_file = cache_file + ".tmp"
+                    with open(tmp_file, "w", encoding="utf-8") as f:
+                        json.dump([{k: v for k, v in r.items() if k != "_expiry"} for r in rows], f)
+                    os.replace(tmp_file, cache_file)
                 except Exception:
                     pass
-            except Exception as e:
-                print(f"[LiveFeed] Warning: Failed to download scrip master ({e}). Falling back to local cache.")
-                if os.path.exists(cache_file):
-                    try:
-                        with open(cache_file, "r", encoding="utf-8") as f:
-                            raw_data = json.load(f)
-                    except Exception:
-                        raw_data = []
-                else:
-                    raw_data = []
 
-        if not raw_data or not isinstance(raw_data, list):
-            self.master = []
-            return
-
-        rows = []
-        for it in raw_data:
-            exch = it.get("exch_seg")
-            itype = it.get("instrumenttype")
-            name = it.get("name", "")
-            if "TEST" in name or name.startswith("0"):
-                continue
-
-            # Keep all Indices & F&O Stocks options and futures
-            if exch in ("NFO", "BFO") and itype in ("OPTIDX", "FUTIDX", "OPTSTK", "FUTSTK"):
-                exp = _parse_expiry(it.get("expiry", ""))
-                if exp is None:
-                    continue
-                it["_expiry"] = exp
-                rows.append(it)
-            # Also keep NSE cash equity stocks for spot lookup / trading (e.g. RELIANCE-EQ)
-            elif exch == "NSE" and (not itype or itype == "") and it.get("symbol", "").endswith("-EQ"):
-                rows.append(it)
-
-        LiveFeed.master = rows
-        self.master = rows
+            LiveFeed.master = rows
+            self.master = rows
 
     def _nearest_expiry(self, rows: List[Dict[str, Any]]) -> Optional[date]:
         today = now_ist().date()
@@ -1168,6 +1183,7 @@ class LiveFeed:
 
 _user_feeds: Dict[str, LiveFeed] = {}
 _feeds_lock = threading.Lock()
+_master_lock = threading.Lock()
 
 def get_user_live_feed(username: str = "HARSHIT", preload_master: bool = True) -> LiveFeed:
     u = (username or "HARSHIT").strip().upper()
