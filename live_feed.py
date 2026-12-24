@@ -1169,18 +1169,18 @@ class LiveFeed:
 _user_feeds: Dict[str, LiveFeed] = {}
 _feeds_lock = threading.Lock()
 
-def get_user_live_feed(username: str = "HARSHIT") -> LiveFeed:
+def get_user_live_feed(username: str = "HARSHIT", preload_master: bool = True) -> LiveFeed:
     u = (username or "HARSHIT").strip().upper()
     with _feeds_lock:
         if u not in _user_feeds:
             feed = LiveFeed(username=u)
             if LiveFeed.master:
                 feed.master = LiveFeed.master
-            else:
+            elif preload_master:
                 feed.load_master()
             _user_feeds[u] = feed
         return _user_feeds[u]
 
-# Primary singleton for default access
-live_feed = get_user_live_feed("HARSHIT")
+# Primary singleton for default access (scrip master loaded async in FastAPI lifespan)
+live_feed = get_user_live_feed("HARSHIT", preload_master=False)
 
