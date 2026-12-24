@@ -393,11 +393,15 @@ export default function App() {
           if (remote.positions && Array.isArray(remote.positions) && remote.positions.length > 0) {
             // EOD Rollover: Prune closed positions from previous days so positions tab starts fresh
             const cleanPositions = remote.positions.filter((p: any) => {
+              if (String(p.id || '').startsWith('algo_')) return false;
               const isOpen = p.quantity !== 0 && p.status !== 'CLOSED';
               if (isOpen) return true;
               return isTodayIST(p.closedAt || p.updatedAt);
             });
-            setPositions(cleanPositions);
+            setPositions((prev) => {
+              const algoOnly = prev.filter((p) => p.id.startsWith('algo_'));
+              return [...cleanPositions, ...algoOnly];
+            });
             localStorage.setItem('tradesmart_positions_v3', JSON.stringify(cleanPositions));
           }
           if (remote.watchlist && Array.isArray(remote.watchlist) && remote.watchlist.length > 0) {
@@ -539,7 +543,7 @@ export default function App() {
           .map((t) => {
             const isSell = (t.side || 'SELL').toUpperCase() === 'SELL';
             return {
-              id: `algo_trade_${t.trade_id}`,
+              id: `algo_trade_${t.id || t.trade_id}`,
               symbol: t.symbol,
               exchange: (t.exchange || 'BFO') as any,
               product: 'MIS',

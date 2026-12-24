@@ -409,7 +409,9 @@ export function getContractKey(symbol: string): string {
 export function isTodayIST(isoString?: string): boolean {
   if (!isoString) return false;
   try {
-    const d = new Date(isoString);
+    const s = isoString.trim();
+    const hasTz = s.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(s);
+    const d = new Date(hasTz || !s.includes('T') ? s : `${s}Z`);
     if (isNaN(d.getTime())) return false;
     const fmt = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Asia/Kolkata',
