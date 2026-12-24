@@ -64,7 +64,7 @@ export const PositionsTab: React.FC<PositionsTabProps> = ({
   const [selectedTag, setSelectedTag] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'CLOSED'>('ALL');
   const [viewMode, setViewMode] = useState<'grouped' | 'flat'>('grouped');
-  const [interfaceMode, setInterfaceMode] = useState<'sensibull' | 'kite'>('sensibull');
+  const [interfaceMode, setInterfaceMode] = useState<'sensibull' | 'kite'>('kite');
   const [partialExitTarget, setPartialExitTarget] = useState<PositionItem | null>(null);
   const [selectedPercent, setSelectedPercent] = useState<number>(100);
 

@@ -67,88 +67,89 @@ export const Header: React.FC<HeaderProps> = ({
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
   return (
-    <header className="sticky top-0 z-40 bg-white border-b border-[#e2e8f0] shadow-xs select-none">
-      <div className="flex items-center justify-between h-14 px-3 sm:px-5">
+    <header className="sticky top-0 z-40 bg-white border-b border-[#eeeeee] select-none">
+      <div className="flex items-center justify-between h-12 px-3 sm:px-5">
         
-        {/* Left: TradeSmart Brand Mark & Pinned Indices */}
+        {/* Left: Kite-style Brand Mark & Pinned Indices */}
         <div className="flex items-center gap-4 lg:gap-6 shrink-0">
           
-          {/* TradeSmart Brand Lockup */}
+          {/* TradeSmart Kite-style Logo */}
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 bg-[#0284c7] rounded flex items-center justify-center shadow-xs text-white">
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <div className="w-6 h-6 bg-[#ff5722] rounded-sm flex items-center justify-center text-white">
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
                 <polyline points="16 7 22 7 22 13" />
               </svg>
             </div>
-            <div className="flex flex-col">
-              <span className="font-extrabold text-sm tracking-tight text-[#0f172a] leading-none">
-                Trade<span className="text-[#0284c7]">Smart</span>
+            <span className="font-bold text-sm tracking-tight text-[#444444] leading-none">
+              Trade<span className="text-[#ff5722]">Smart</span>
+            </span>
+          </div>
+
+          {/* Pinned NIFTY 50 & SENSEX (Kite top-left index strip) */}
+          <div className="hidden lg:flex items-center gap-4 pl-4 border-l border-[#eeeeee]">
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-[11px] font-medium text-[#666666]">NIFTY 50</span>
+              <span className={`tabular-nums text-xs font-semibold ${(niftyQuote?.change || 0) >= 0 ? 'text-[#4caf50]' : 'text-[#df514c]'}`}>
+                {niftyQuote ? niftyQuote.ltp.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '—'}
               </span>
-              <span className="text-[9px] text-[#64748b] font-medium leading-none mt-0.5 hidden sm:inline">
-                F&O Trading Terminal
+              <span className={`tabular-nums text-[10px] ${(niftyQuote?.change || 0) >= 0 ? 'text-[#4caf50]' : 'text-[#df514c]'}`}>
+                {niftyQuote ? `${niftyQuote.change >= 0 ? '+' : ''}${niftyQuote.change.toFixed(2)}` : ''}
+              </span>
+            </div>
+
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-[11px] font-medium text-[#666666]">SENSEX</span>
+              <span className={`tabular-nums text-xs font-semibold ${(sensexQuote?.change || 0) >= 0 ? 'text-[#4caf50]' : 'text-[#df514c]'}`}>
+                {sensexQuote ? sensexQuote.ltp.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '—'}
+              </span>
+              <span className={`tabular-nums text-[10px] ${(sensexQuote?.change || 0) >= 0 ? 'text-[#4caf50]' : 'text-[#df514c]'}`}>
+                {sensexQuote ? `${sensexQuote.change >= 0 ? '+' : ''}${sensexQuote.change.toFixed(2)}` : ''}
               </span>
             </div>
           </div>
-
-          {/* Pinned NIFTY 50 Index (Only on ultra-wide screens to prevent header overflow) */}
-          <div className="hidden 2xl:flex items-center gap-1.5 px-2 py-1 rounded bg-[#f8fafc] border border-[#e2e8f0]">
-            <span className="text-[11px] font-semibold text-[#64748b]">NIFTY</span>
-            <span className="tabular-nums text-xs font-semibold text-[#0f172a]">
-              {niftyQuote ? niftyQuote.ltp.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '24,850.00'}
-            </span>
-            <span
-              className={`tabular-nums text-[10px] font-medium ${
-                (niftyQuote?.change || 0) >= 0 ? 'text-[#16a34a]' : 'text-[#dc2626]'
-              }`}
-            >
-              {(niftyQuote?.change || 0) >= 0 ? '+' : ''}
-              {niftyQuote?.change?.toFixed(2) || '+65.00'}
-            </span>
-          </div>
-
-          {/* Pinned BANK NIFTY Index */}
-          <div className="hidden 2xl:flex items-center gap-1.5 px-2 py-1 rounded bg-[#f8fafc] border border-[#e2e8f0]">
-            <span className="text-[11px] font-semibold text-[#64748b]">BANKNIFTY</span>
-            <span className="tabular-nums text-xs font-semibold text-[#0f172a]">
-              {bankNiftyQuote ? bankNiftyQuote.ltp.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '52,120.00'}
-            </span>
-            <span
-              className={`tabular-nums text-[10px] font-medium ${
-                (bankNiftyQuote?.change || 0) >= 0 ? 'text-[#16a34a]' : 'text-[#dc2626]'
-              }`}
-            >
-              {(bankNiftyQuote?.change || 0) >= 0 ? '+' : ''}
-              {bankNiftyQuote?.change?.toFixed(2) || '+170.00'}
-            </span>
-          </div>
         </div>
 
-        {/* Center: Main Navigation Tabs (Desktop & Tablet) */}
-        <nav className="hidden md:flex flex-1 min-w-0 mx-2 items-center gap-1 sm:gap-1.5 overflow-x-auto scrollbar-none py-1">
+        {/* Center-Right: Clean Kite-style Underline Navigation */}
+        <nav className="hidden md:flex flex-1 min-w-0 mx-4 items-center justify-end gap-1 lg:gap-2 overflow-x-auto scrollbar-none h-12">
           <button
             onClick={() => setActiveTab('algos')}
-            className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+            className={`px-2.5 h-12 text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 border-b-2 cursor-pointer ${
               activeTab === 'algos'
-                ? 'text-[#0284c7] font-bold bg-[#e0f2fe]'
-                : 'text-[#64748b] hover:text-[#0f172a]'
+                ? 'text-[#ff5722] border-[#ff5722] font-semibold'
+                : 'text-[#666666] border-transparent hover:text-[#ff5722]'
             }`}
           >
-            <Cpu className="w-3.5 h-3.5 text-[#0284c7]" />
             <span>Algos</span>
           </button>
 
           <button
-            onClick={() => setActiveTab('positions')}
-            className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'positions'
-                ? 'text-[#0284c7] font-semibold bg-[#e0f2fe]'
-                : 'text-[#64748b] hover:text-[#0f172a]'
+            onClick={() => setActiveTab('orders')}
+            className={`px-2.5 h-12 text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 border-b-2 cursor-pointer ${
+              activeTab === 'orders'
+                ? 'text-[#ff5722] border-[#ff5722] font-semibold'
+                : 'text-[#666666] border-transparent hover:text-[#ff5722]'
             }`}
           >
-            Positions
+            <span>Orders</span>
+            {openOrdersCount > 0 && (
+              <span className="ml-0.5 px-1.5 py-0 text-[10px] rounded-full bg-[#ff5722] text-white">
+                {openOrdersCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('positions')}
+            className={`px-2.5 h-12 text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 border-b-2 cursor-pointer ${
+              activeTab === 'positions'
+                ? 'text-[#ff5722] border-[#ff5722] font-semibold'
+                : 'text-[#666666] border-transparent hover:text-[#ff5722]'
+            }`}
+          >
+            <span>Positions</span>
             {openPositionsCount > 0 && (
-              <span className="ml-1 px-1.5 py-0.2 text-[10px] rounded-full bg-[#0284c7] text-white">
+              <span className="ml-0.5 px-1.5 py-0 text-[10px] rounded-full bg-[#387ed1] text-white">
                 {openPositionsCount}
               </span>
             )}
@@ -156,62 +157,43 @@ export const Header: React.FC<HeaderProps> = ({
 
           <button
             onClick={() => setActiveTab('builder')}
-            className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+            className={`px-2.5 h-12 text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 border-b-2 cursor-pointer ${
               activeTab === 'builder'
-                ? 'text-[#0284c7] font-extrabold bg-[#e0f2fe]'
-                : 'text-[#64748b] hover:text-[#0f172a]'
+                ? 'text-[#ff5722] border-[#ff5722] font-semibold'
+                : 'text-[#666666] border-transparent hover:text-[#ff5722]'
             }`}
           >
-            <Layers className="w-3.5 h-3.5 text-[#0284c7]" />
-            <span>Strategy Builder</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('orders')}
-            className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'orders'
-                ? 'text-[#0284c7] font-semibold bg-[#e0f2fe]'
-                : 'text-[#64748b] hover:text-[#0f172a]'
-            }`}
-          >
-            Orders
-            {openOrdersCount > 0 && (
-              <span className="ml-1 px-1.5 py-0.2 text-[10px] rounded-full bg-[#0284c7] text-white">
-                {openOrdersCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => setActiveTab('setups')}
-            className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 ${
-              activeTab === 'setups'
-                ? 'text-[#0284c7] font-semibold bg-[#e0f2fe]'
-                : 'text-[#64748b] hover:text-[#0f172a]'
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Setup Analytics</span>
-            <span className="sm:hidden">Analytics</span>
+            <span>Builder</span>
           </button>
 
           <button
             onClick={() => setActiveTab('funds')}
-            className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-2.5 h-12 text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center border-b-2 cursor-pointer ${
               activeTab === 'funds'
-                ? 'text-[#0284c7] font-semibold bg-[#e0f2fe]'
-                : 'text-[#64748b] hover:text-[#0f172a]'
+                ? 'text-[#ff5722] border-[#ff5722] font-semibold'
+                : 'text-[#666666] border-transparent hover:text-[#ff5722]'
             }`}
           >
             Funds
           </button>
 
           <button
+            onClick={() => setActiveTab('setups')}
+            className={`px-2.5 h-12 text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center border-b-2 cursor-pointer ${
+              activeTab === 'setups'
+                ? 'text-[#ff5722] border-[#ff5722] font-semibold'
+                : 'text-[#666666] border-transparent hover:text-[#ff5722]'
+            }`}
+          >
+            Analytics
+          </button>
+
+          <button
             onClick={() => setActiveTab('ledger')}
-            className={`px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-2.5 h-12 text-xs font-medium transition-colors whitespace-nowrap shrink-0 flex items-center border-b-2 cursor-pointer ${
               activeTab === 'ledger'
-                ? 'text-[#0284c7] font-semibold bg-[#e0f2fe]'
-                : 'text-[#64748b] hover:text-[#0f172a]'
+                ? 'text-[#ff5722] border-[#ff5722] font-semibold'
+                : 'text-[#666666] border-transparent hover:text-[#ff5722]'
             }`}
           >
             Ledger
