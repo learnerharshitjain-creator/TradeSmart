@@ -939,6 +939,12 @@ def get_positions():
     conn.close()
 
     total_unrealized = 0.0
+    missing_syms = [p["symbol"] for p in positions if p["symbol"] not in market_feed.universe]
+    if missing_syms and market_feed.connected:
+        try:
+            market_feed.subscribe(missing_syms)
+        except Exception:
+            pass
     for p in positions:
         sym = p["symbol"]
         quote = market_feed.quotes.get(sym, {})

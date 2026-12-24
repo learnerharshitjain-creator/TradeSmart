@@ -560,8 +560,20 @@ export default function App() {
           });
 
         setPositions((prev) => {
+          const prevById: Record<string, PositionItem> = {};
+          prev.forEach((item) => {
+            prevById[item.id] = item;
+          });
+          const mergedOpen = mappedOpen.map((m) => {
+            const old = prevById[m.id];
+            const avg = m.quantity > 0 ? m.buyAvgPrice : m.sellAvgPrice;
+            if (old && m.unrealizedPnl === 0 && Math.abs(m.lastPrice - avg) < 1e-6 && old.lastPrice > 0 && Math.abs(old.lastPrice - avg) > 1e-6) {
+              return { ...m, lastPrice: old.lastPrice, unrealizedPnl: old.unrealizedPnl, change: old.change, pchange: old.pchange };
+            }
+            return m;
+          });
           const manualOnly = prev.filter((p) => !p.id.startsWith('algo_'));
-          const next = [...manualOnly, ...mappedOpen, ...mappedClosedToday];
+          const next = [...manualOnly, ...mergedOpen, ...mappedClosedToday];
           if (JSON.stringify(prev) === JSON.stringify(next)) return prev;
           return next;
         });
