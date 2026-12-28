@@ -731,14 +731,16 @@ export default function App() {
   };
 
   // -------------------------------------------------------------
-  // 11. 3:15 PM MIS Auto Square-Off Check (Requirement 3)
+  // 11. 3:15 PM MIS Auto Square-Off Check (Manual open MIS positions only)
   // -------------------------------------------------------------
   useEffect(() => {
-    if (isAfter315 && positions.some((p) => p.product === 'MIS')) {
-      // Auto square off all MIS positions at 3:15 PM!
+    const misPositions = positions.filter(
+      (p) => p.product === 'MIS' && !p.id.startsWith('algo_') && p.quantity !== 0 && p.status !== 'CLOSED'
+    );
+    if (isAfter315 && misPositions.length > 0) {
+      // Auto square off only manual open MIS positions at 3:15 PM (algo positions are squared off by backend)
       soundManager.playOrderSuccess();
       const nowIso = new Date().toISOString();
-      const misPositions = positions.filter((p) => p.product === 'MIS');
       let totalSquareOffRealized = 0;
 
       const autoOrders: OrderItem[] = misPositions.map((p) => {
@@ -784,8 +786,10 @@ export default function App() {
         ...prev,
       ]);
 
-      // Remove MIS positions, keep NRML intact
-      setPositions((prev) => prev.filter((p) => p.product !== 'MIS'));
+      // Remove only manual open MIS positions, keep NRML & algo_ positions intact
+      setPositions((prev) =>
+        prev.filter((p) => p.product !== 'MIS' || p.id.startsWith('algo_') || p.quantity === 0 || p.status === 'CLOSED')
+      );
       setFunds((prev) => ({
         ...prev,
         realizedPnl: Math.round((prev.realizedPnl + totalSquareOffRealized) * 100) / 100,
@@ -793,6 +797,31 @@ export default function App() {
       }));
     }
   }, [isAfter315, positions, quotesMap]);
+
+  // One-time cleanup if old 3:15 PM auto-squareoff loop corrupted orders/ledger/funds
+  useEffect(() => {
+    const autoSqCount = orders.filter((o) => String(o.id || '').startsWith('AUTO-SQ-315-')).length;
+    if (autoSqCount > 10) {
+      const cleanOrders = orders.filter((o) => !String(o.id || '').startsWith('AUTO-SQ-315-'));
+      const cleanLedger = ledger.filter((l) => l.referenceId !== 'MIS-315-CUTOFF');
+      const cleanFunds: FundsState = {
+        startingCapital: DEFAULT_CAPITAL,
+        availableCash: DEFAULT_CAPITAL,
+        usedMargin: 0,
+        grossMargin: 0,
+        hedgeDiscount: 0,
+        realizedPnl: 0,
+        unrealizedPnl: 0,
+        netPnl: 0,
+      };
+      setOrders(cleanOrders);
+      setLedger(cleanLedger);
+      setFunds(cleanFunds);
+      localStorage.setItem('tradesmart_orders_v3', JSON.stringify(cleanOrders));
+      localStorage.setItem('tradesmart_ledger_v3', JSON.stringify(cleanLedger));
+      localStorage.setItem('tradesmart_funds_v3', JSON.stringify(cleanFunds));
+    }
+  }, []);
 
   // Mark-to-market all positions against a set of quotes (shared by simulator and live feed)
   const applyQuotesToPositions = (nextQuotes: MarketQuote[]) => {
